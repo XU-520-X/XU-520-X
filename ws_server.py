@@ -1,8 +1,8 @@
 """
 ws_server.py — 交友平台后端服务（FastAPI + WebSocket + 数据库）
 职责划分（与前端 交友.html 的数据模型一一对齐）：
-  - REST : 注册 / 登录 / 用户列表 / 历史消息 / 会话列表
-  - WS   : 消息实时推送 + 服务端持久化存储
+  - REST : 注册 / 登录 / 用户列表 / 历史消息 / 会话列表 / 好友与申请 / 黑名单 / 备注 / 离线消息
+  - WS   : 消息实时推送 + 在线状态 + 离线消息补推 + 服务端持久化存储
 数据库连接配置全部来自环境变量，代码里不硬编码：
   DB_TYPE = sqlite | mysql                 默认 sqlite
   DB_PATH = SQLite 数据文件路径             默认 ./data.db
@@ -37,7 +37,7 @@ TOKEN_TTL = int(os.getenv("TOKEN_TTL", str(7 * 24 * 3600)))
 MAX_MSG_LEN = 2000
 
 UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", str(Path(DB_PATH).with_name("avatars"))))
-MAX_AVATAR_BYTES = 2 * 1024 * 1024
+MAX_AVATAR_BYTES = 10 * 1024 * 1024
 ALLOWED_IMAGE_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp"}
 
 MEDIA_DIR = Path(os.getenv("MEDIA_DIR", str(Path(DB_PATH).with_name("media"))))
@@ -81,12 +81,14 @@ DDL_SQLITE = [
         content TEXT NOT NULL,
         ts INTEGER NOT NULL,
         read_at INTEGER,
+        delivered_at INTEGER,
         msg_type TEXT DEFAULT 'text')""",
     "CREATE INDEX IF NOT EXISTS idx_msg_chat ON messages(chat_key, ts)",
     """CREATE TABLE IF NOT EXISTS friendships(
         username TEXT NOT NULL,
         friend TEXT NOT NULL,
         ts INTEGER NOT NULL,
+        remark TEXT,
         PRIMARY KEY(username, friend))""",
     """CREATE TABLE IF NOT EXISTS friend_requests(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -94,6 +96,11 @@ DDL_SQLITE = [
         to_user TEXT NOT NULL,
         status TEXT NOT NULL,
         ts INTEGER NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS blacklist(
+        username TEXT NOT NULL,
+        blocked TEXT NOT NULL,
+        ts INTEGER NOT NULL,
+        PRIMARY KEY(username, blocked))""",
 ]
 
 DDL_MYSQL = [
@@ -115,12 +122,14 @@ DDL_MYSQL = [
         content TEXT NOT NULL,
         ts BIGINT NOT NULL,
         read_at BIGINT,
+        delivered_at BIGINT,
         msg_type VARCHAR(8) DEFAULT 'text',
         INDEX idx_msg_chat(chat_key, ts))""",
     """CREATE TABLE IF NOT EXISTS friendships(
         username VARCHAR(64) NOT NULL,
         friend VARCHAR(64) NOT NULL,
         ts BIGINT NOT NULL,
+        remark VARCHAR(64),
         PRIMARY KEY(username, friend))""",
     """CREATE TABLE IF NOT EXISTS friend_requests(
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -128,6 +137,11 @@ DDL_MYSQL = [
         to_user VARCHAR(64) NOT NULL,
         status VARCHAR(16) NOT NULL,
         ts BIGINT NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS blacklist(
+        username VARCHAR(64) NOT NULL,
+        blocked VARCHAR(64) NOT NULL,
+        ts BIGINT NOT NULL,
+        PRIMARY KEY(username, blocked))""",
 ]
 
 
@@ -208,22 +222,31 @@ def _has_column(table: str, name: str) -> bool:
     return bool(rows and rows[0]["c"])
 
 
-def _ensure_column(table: str, name: str, sqlite_type: str, mysql_type: str):
+def _ensure_column(table: str, name: str, sqlite_type: str, mysql_type: str) -> bool:
+    """列不存在时补列；返回 True 表示本次真的新建了该列"""
     if _has_column(table, name):
-        return
+        return False
     t = sqlite_type if DB_TYPE == "sqlite" else mysql_type
     try:
         db.execute("ALTER TABLE {} ADD COLUMN {} {}".format(table, name, t))
+        return True
     except Exception:
-        pass
+        return False
 
 
 def ensure_schema():
     _ensure_column("messages", "read_at", "INTEGER", "BIGINT")
     _ensure_column("messages", "msg_type", "TEXT DEFAULT 'text'", "VARCHAR(8) DEFAULT 'text'")
+    if _ensure_column("messages", "delivered_at", "INTEGER", "BIGINT"):
+        # 老库升级：历史消息一律视作已送达，避免上线后把整段历史当离线消息重推
+        try:
+            db.execute("UPDATE messages SET delivered_at=ts")
+        except Exception:
+            pass
     _ensure_column("users", "age", "INTEGER", "INT")
     _ensure_column("users", "interests", "TEXT", "TEXT")
     _ensure_column("users", "cover", "TEXT", "VARCHAR(255)")
+    _ensure_column("friendships", "remark", "TEXT", "VARCHAR(64)")
 
 
 def backfill_friendships():
@@ -343,6 +366,26 @@ def pending_request(from_user: str, to_user: str) -> bool:
     ))
 
 
+def remove_friendship(a: str, b: str):
+    db.execute(
+        "DELETE FROM friendships WHERE (username=? AND friend=?) OR (username=? AND friend=?)",
+        (a, b, b, a),
+    )
+
+
+def drop_pending_requests(a: str, b: str):
+    db.execute(
+        "DELETE FROM friend_requests WHERE status='pending' AND "
+        "((from_user=? AND to_user=?) OR (from_user=? AND to_user=?))",
+        (a, b, b, a),
+    )
+
+
+def is_blocked(by_user: str, target: str) -> bool:
+    """by_user 是否把 target 拉进了黑名单（单向）"""
+    return bool(db.query("SELECT 1 AS x FROM blacklist WHERE username=? AND blocked=?", (by_user, target)))
+
+
 def mark_messages_read(me: str, peer: str) -> int:
     ts = int(time.time() * 1000)
     cur = db.execute(
@@ -418,6 +461,15 @@ class FriendReqIn(BaseModel):
 class FriendRespondIn(BaseModel):
     target: str
     accept: bool
+
+
+class FriendTargetIn(BaseModel):
+    target: str
+
+
+class RemarkIn(BaseModel):
+    friend: str
+    remark: str = Field(default="", max_length=32)
 
 
 class AvatarUrlIn(BaseModel):
@@ -549,8 +601,20 @@ def login(body: LoginIn):
 
 @app.get("/api/messages")
 def get_messages(target: str, me: str = Depends(require_auth)):
-    rows = db.query("SELECT sender, recipient, content, ts, read_at, msg_type FROM messages WHERE chat_key=? ORDER BY ts ASC",
+    rows = db.query("SELECT id, sender, recipient, content, ts, read_at, msg_type FROM messages WHERE chat_key=? ORDER BY ts ASC",
                     (get_chat_key(me, target),))
+    # 拉取会话历史即视为送达，避免重连时把看过的消息当成离线消息补推
+    mark_delivered([r["id"] for r in rows if r["recipient"] == me])
+    return [row_to_msg(r) for r in rows]
+
+
+@app.get("/api/messages/offline")
+def get_offline_messages(me: str = Depends(require_auth)):
+    """拉取尚未推送给我的离线消息，拉取后即标记送达"""
+    rows = db.query(
+        "SELECT id, sender, recipient, content, ts, read_at, msg_type FROM messages "
+        "WHERE recipient=? AND delivered_at IS NULL ORDER BY ts ASC", (me,))
+    mark_delivered([r["id"] for r in rows])
     return [row_to_msg(r) for r in rows]
 
 
@@ -560,6 +624,10 @@ def send_message(body: SendIn, me: str = Depends(require_auth)):
         raise HTTPException(400, "不能给自己发消息")
     if not db.query("SELECT username FROM users WHERE username=?", (body.recipient,)):
         raise HTTPException(404, "接收人不存在")
+    if is_blocked(me, body.recipient):
+        raise HTTPException(403, "你已把对方拉黑，请先解除拉黑")
+    if is_blocked(body.recipient, me):
+        raise HTTPException(403, "对方已把你拉黑，消息发送失败")
     if not are_friends(me, body.recipient):
         raise HTTPException(403, "你们还不是好友，请先添加好友")
     kind = body.kind if body.kind in ("text", "image", "video") else "text"
@@ -597,10 +665,13 @@ def list_chats(me: str = Depends(require_auth)):
 @app.get("/api/friends")
 async def list_friends(me: str = Depends(require_auth)):
     out = []
-    for r in db.query("SELECT friend FROM friendships WHERE username=?", (me,)):
+    for r in db.query("SELECT friend, remark FROM friendships WHERE username=?", (me,)):
         u = db.query("SELECT username, nickname, gender, bio, avatar, age, interests, cover FROM users WHERE username=?", (r["friend"],))
         if u:
-            out.append(public_user(u[0]))
+            item = public_user(u[0])
+            item["remark"] = r.get("remark") or ""
+            item["online"] = bool(connected.get(r["friend"]))
+            out.append(item)
     return out
 
 
@@ -625,8 +696,21 @@ async def send_friend_request(body: FriendReqIn, me: str = Depends(require_auth)
     target = db.query("SELECT username, nickname, gender, bio, avatar, age, interests, cover FROM users WHERE username=?", (to,))
     if not target:
         raise HTTPException(404, "用户不存在")
+    if is_blocked(me, to):
+        raise HTTPException(403, "你已把对方拉黑，请先解除拉黑")
+    if is_blocked(to, me):
+        raise HTTPException(403, "对方拒收好友申请")
     if are_friends(me, to):
         raise HTTPException(409, "你们已经是好友了")
+    # 双向同时申请时直接成为好友，省去再一次确认
+    if pending_request(to, me):
+        db.execute("UPDATE friend_requests SET status='accepted' WHERE from_user=? AND to_user=? AND status='pending'",
+                   (to, me))
+        add_friendship(me, to)
+        me_rows = db.query("SELECT username, nickname, gender, bio, avatar, age, interests, cover FROM users WHERE username=?", (me,))
+        await push(to, {"type": "friend_accepted", "from": me,
+                        "user": public_user(me_rows[0]) if me_rows else {"username": me}})
+        return {"ok": True, "accepted": True, "friend": public_user(target[0])}
     if not pending_request(me, to):
         db.execute(
             "INSERT INTO friend_requests(from_user, to_user, status, ts) VALUES(?,?,?,?)",
@@ -654,6 +738,67 @@ async def respond_friend_request(body: FriendRespondIn, me: str = Depends(requir
                            "user": public_user(me_rows[0]) if me_rows else {"username": me}})
     other = db.query("SELECT username, nickname, gender, bio, avatar, age, interests, cover FROM users WHERE username=?", (requester,))
     return {"ok": True, "accepted": True, "friend": public_user(other[0]) if other else {"username": requester}}
+
+
+# ==================== 删除好友 / 黑名单 / 备注 ====================
+@app.post("/api/friends/delete")
+async def delete_friend(body: FriendTargetIn, me: str = Depends(require_auth)):
+    target = body.target.strip()
+    if not target or target == me:
+        raise HTTPException(400, "参数无效")
+    if not are_friends(me, target):
+        raise HTTPException(404, "你们还不是好友")
+    remove_friendship(me, target)
+    drop_pending_requests(me, target)
+    await push(target, {"type": "friend_removed", "by": me})
+    return {"ok": True}
+
+
+@app.get("/api/blacklist")
+def list_blacklist(me: str = Depends(require_auth)):
+    out = []
+    for r in db.query("SELECT blocked, ts FROM blacklist WHERE username=? ORDER BY ts DESC", (me,)):
+        u = db.query("SELECT username, nickname, gender, bio, avatar, age, interests, cover FROM users WHERE username=?", (r["blocked"],))
+        if u:
+            item = public_user(u[0])
+            item["ts"] = int(r["ts"])
+            out.append(item)
+    return out
+
+
+@app.post("/api/blacklist")
+async def add_blacklist(body: FriendTargetIn, me: str = Depends(require_auth)):
+    target = body.target.strip()
+    if not target or target == me:
+        raise HTTPException(400, "参数无效")
+    if not user_exists(target):
+        raise HTTPException(404, "用户不存在")
+    if not is_blocked(me, target):
+        db.execute("INSERT INTO blacklist(username, blocked, ts) VALUES(?,?,?)",
+                   (me, target, int(time.time() * 1000)))
+    # 拉黑即自动解除好友关系，并清掉双方待处理申请
+    remove_friendship(me, target)
+    drop_pending_requests(me, target)
+    return {"ok": True}
+
+
+@app.post("/api/blacklist/remove")
+def remove_blacklist(body: FriendTargetIn, me: str = Depends(require_auth)):
+    target = body.target.strip()
+    if not target:
+        raise HTTPException(400, "参数无效")
+    db.execute("DELETE FROM blacklist WHERE username=? AND blocked=?", (me, target))
+    return {"ok": True}
+
+
+@app.put("/api/friends/remark")
+def set_friend_remark(body: RemarkIn, me: str = Depends(require_auth)):
+    target = body.friend.strip()
+    if not target or not are_friends(me, target):
+        raise HTTPException(404, "你们还不是好友")
+    remark = body.remark.strip()[:32]
+    db.execute("UPDATE friendships SET remark=? WHERE username=? AND friend=?", (remark, me, target))
+    return {"ok": True, "remark": remark}
 
 
 # ==================== 头像：图片文件存储 ====================
@@ -684,7 +829,7 @@ async def upload_avatar(file: UploadFile = File(...), me: Optional[str] = Depend
         raise HTTPException(400, "仅支持 jpg/png/gif/webp 图片")
     raw = await file.read()
     if len(raw) > MAX_AVATAR_BYTES:
-        raise HTTPException(413, "图片过大，请选择 2MB 以内的图片")
+        raise HTTPException(413, "图片过大，请选择 10MB 以内的图片")
     name = "{}_{}{}".format(me or "tmp", secrets.token_hex(8), ext)
     (UPLOAD_DIR / name).write_bytes(raw)
     url = "/uploads/avatars/" + name
@@ -805,19 +950,48 @@ connected = {}
 def save_message(sender: str, recipient: str, content: str, kind: str = "text") -> dict:
     kind = kind if kind in ("text", "image", "video") else "text"
     ts = int(time.time() * 1000)
-    db.execute(
+    cur = db.execute(
         "INSERT INTO messages(chat_key, sender, recipient, content, ts, msg_type) VALUES(?,?,?,?,?,?)",
         (get_chat_key(sender, recipient), sender, recipient, content, ts, kind),
     )
-    return {"from": sender, "to": recipient, "content": content, "time": ts, "read": False, "kind": kind}
+    return {"id": getattr(cur, "lastrowid", None), "from": sender, "to": recipient,
+            "content": content, "time": ts, "read": False, "kind": kind}
 
 
 async def push(username: str, payload: dict) -> bool:
     ws = connected.get(username)
     if not ws:
         return False
-    await ws.send_text(json.dumps(payload, ensure_ascii=False))
-    return True
+    try:
+        await ws.send_text(json.dumps(payload, ensure_ascii=False))
+        return True
+    except Exception:
+        connected.pop(username, None)
+        return False
+
+
+def mark_delivered(msg_ids) -> None:
+    """把消息标记为已送达（已实时推送成功 / 已上线补推 / 已被拉取历史）"""
+    ids = [i for i in (msg_ids or []) if i]
+    if not ids:
+        return
+    ts = int(time.time() * 1000)
+    for mid in ids:
+        db.execute("UPDATE messages SET delivered_at=? WHERE id=? AND delivered_at IS NULL", (ts, mid))
+
+
+async def send_offline_messages(websocket: WebSocket, username: str):
+    """连上 WS 后补推离线期间收到的消息（按现有的 message 事件下发，前端无需改协议）"""
+    rows = db.query(
+        "SELECT id, sender, recipient, content, ts, read_at, msg_type FROM messages "
+        "WHERE recipient=? AND delivered_at IS NULL ORDER BY ts ASC LIMIT 200",
+        (username,))
+    if not rows:
+        return
+    for r in rows:
+        await websocket.send_text(json.dumps(
+            {"type": "message", "data": row_to_msg(r), "offline": True}, ensure_ascii=False))
+    mark_delivered([r["id"] for r in rows])
 
 
 @app.websocket("/ws/{username}")
@@ -829,6 +1003,7 @@ async def chat_ws(websocket: WebSocket, username: str):
     connected[username] = websocket
     peers = [u for u in connected if u != username]
     await websocket.send_text(json.dumps({"type": "presence_sync", "users": peers}, ensure_ascii=False))
+    await send_offline_messages(websocket, username)   # 先补推离线期间的消息
     await broadcast_presence(username, True)
     try:
         while True:
@@ -869,13 +1044,22 @@ async def chat_ws(websocket: WebSocket, username: str):
                     await websocket.send_text(json.dumps(
                         {"type": "error", "msg": "接收人无效"}, ensure_ascii=False))
                     continue
+                if is_blocked(username, to):
+                    await websocket.send_text(json.dumps(
+                        {"type": "error", "msg": "你已把对方拉黑，请先解除拉黑"}, ensure_ascii=False))
+                    continue
+                if is_blocked(to, username):
+                    await websocket.send_text(json.dumps(
+                        {"type": "error", "msg": "对方已把你拉黑，消息发送失败"}, ensure_ascii=False))
+                    continue
                 if not are_friends(username, to):
                     await websocket.send_text(json.dumps(
                         {"type": "error", "msg": "你们还不是好友，请先添加好友"}, ensure_ascii=False))
                     continue
                 record = save_message(username, to, content, kind)
                 await websocket.send_text(json.dumps({"type": "ack", "data": record}, ensure_ascii=False))
-                await push(to, {"type": "message", "data": record})
+                if await push(to, {"type": "message", "data": record}):
+                    mark_delivered([record.get("id")])   # 实时推送成功，重连时不再补推
     except WebSocketDisconnect:
         pass
     finally:

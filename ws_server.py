@@ -1,14 +1,3 @@
-"""
-ws_server.py — 交友平台后端服务（FastAPI + WebSocket + 数据库）
-职责划分（与前端 交友.html 的数据模型一一对齐）：
-  - REST : 注册 / 登录 / 用户列表 / 历史消息 / 会话列表 / 好友与申请 / 黑名单 / 备注 / 离线消息
-  - WS   : 消息实时推送 + 在线状态 + 离线消息补推 + 服务端持久化存储
-数据库连接配置全部来自环境变量，代码里不硬编码：
-  DB_TYPE = sqlite | mysql                 默认 sqlite
-  DB_PATH = SQLite 数据文件路径             默认 ./data.db
-  DB_HOST / DB_PORT / DB_USER / DB_PASS / DB_NAME   MySQL 参数
-启动：python ws_server.py → http://127.0.0.1:8000
-"""
 import os
 import re
 import json
@@ -29,22 +18,38 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-# ==================== 数据库接入（读环境变量） ====================
+# ==================== 配置常量（统一管理限制规则） ====================
 DB_TYPE = os.getenv("DB_TYPE", "sqlite").lower()
 DB_PATH = os.getenv("DB_PATH", str(Path(__file__).parent / "data.db"))
 PORT = int(os.getenv("PORT", "8000"))
 TOKEN_TTL = int(os.getenv("TOKEN_TTL", str(7 * 24 * 3600)))
-MAX_MSG_LEN = 2000
 
+# 输入限制常量
+MAX_MSG_LEN = 2000
+USERNAME_MIN_LEN = 1
+USERNAME_MAX_LEN = 32
+PASSWORD_MIN_LEN = 6
+PASSWORD_MAX_LEN = 64
+NICKNAME_MIN_LEN = 1
+NICKNAME_MAX_LEN = 32
+BIO_MAX_LEN = 255
+REMARK_MAX_LEN = 32
+INTEREST_MAX_COUNT = 20
+INTEREST_ITEM_MAX_LEN = 24
+AGE_MIN = 0
+AGE_MAX = 120
+
+# 上传限制常量
 UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", str(Path(DB_PATH).with_name("avatars"))))
-MAX_AVATAR_BYTES = 10 * 1024 * 1024
+MAX_AVATAR_BYTES = 10 * 1024 * 1024  # 10MB
 ALLOWED_IMAGE_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp"}
 
 MEDIA_DIR = Path(os.getenv("MEDIA_DIR", str(Path(DB_PATH).with_name("media"))))
-MAX_IMAGE_BYTES = 5 * 1024 * 1024
-MAX_VIDEO_BYTES = 50 * 1024 * 1024
+MAX_IMAGE_BYTES = 5 * 1024 * 1024    # 5MB
+MAX_VIDEO_BYTES = 50 * 1024 * 1024   # 50MB
 ALLOWED_VIDEO_TYPES = {"video/mp4": ".mp4", "video/webm": ".webm", "video/quicktime": ".mov"}
-ALLOWED_INTERESTS_MAX = 20
+
+ALLOWED_INTERESTS_MAX = INTEREST_MAX_COUNT
 
 
 def load_secret_key() -> str:
@@ -184,7 +189,6 @@ class DB:
         return [dict(zip(cols, r)) for r in rows]
 
 
-# 导入阶段不创建数据库连接，避免构建时触发 MySQL 连接报错
 db = None
 
 
@@ -223,7 +227,6 @@ def _has_column(table: str, name: str) -> bool:
 
 
 def _ensure_column(table: str, name: str, sqlite_type: str, mysql_type: str) -> bool:
-    """列不存在时补列；返回 True 表示本次真的新建了该列"""
     if _has_column(table, name):
         return False
     t = sqlite_type if DB_TYPE == "sqlite" else mysql_type
@@ -238,7 +241,6 @@ def ensure_schema():
     _ensure_column("messages", "read_at", "INTEGER", "BIGINT")
     _ensure_column("messages", "msg_type", "TEXT DEFAULT 'text'", "VARCHAR(8) DEFAULT 'text'")
     if _ensure_column("messages", "delivered_at", "INTEGER", "BIGINT"):
-        # 老库升级：历史消息一律视作已送达，避免上线后把整段历史当离线消息重推
         try:
             db.execute("UPDATE messages SET delivered_at=ts")
         except Exception:
@@ -321,7 +323,7 @@ def user_exists(username: str) -> bool:
 
 def require_auth(authorization: Optional[str] = Header(None)) -> str:
     if not authorization or not authorization.lower().startswith("bearer "):
-        raise HTTPException(401, "未登录或登录凭证缺失")
+        raise HTTPException(401, "未登录或登录凭证缺失，请先登录后再操作")
     username = verify_token(authorization[7:].strip())
     if not username:
         raise HTTPException(401, "登录状态已失效，请重新登录")
@@ -382,7 +384,6 @@ def drop_pending_requests(a: str, b: str):
 
 
 def is_blocked(by_user: str, target: str) -> bool:
-    """by_user 是否把 target 拉进了黑名单（单向）"""
     return bool(db.query("SELECT 1 AS x FROM blacklist WHERE username=? AND blocked=?", (by_user, target)))
 
 
@@ -405,7 +406,6 @@ app.add_middleware(
 )
 
 
-# 服务启动后再连接数据库、建表；构建阶段不会执行
 @app.on_event("startup")
 def startup_event():
     global db
@@ -424,7 +424,6 @@ def shutdown_event():
     db = None
 
 
-# 静态资源目录（启动后目录已就绪）
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/uploads/avatars", StaticFiles(directory=str(UPLOAD_DIR)), name="avatars")
 MEDIA_DIR.mkdir(parents=True, exist_ok=True)
@@ -432,9 +431,9 @@ app.mount("/uploads/media", StaticFiles(directory=str(MEDIA_DIR)), name="media")
 
 
 class RegisterIn(BaseModel):
-    username: str = Field(min_length=1, max_length=32)
-    password: str = Field(min_length=6, max_length=64)
-    nickname: str = Field(min_length=1, max_length=32)
+    username: str = Field(min_length=USERNAME_MIN_LEN, max_length=USERNAME_MAX_LEN)
+    password: str = Field(min_length=PASSWORD_MIN_LEN, max_length=PASSWORD_MAX_LEN)
+    nickname: str = Field(min_length=NICKNAME_MIN_LEN, max_length=NICKNAME_MAX_LEN)
     gender: str = ""
     bio: str = ""
     avatar: str = ""
@@ -469,7 +468,7 @@ class FriendTargetIn(BaseModel):
 
 class RemarkIn(BaseModel):
     friend: str
-    remark: str = Field(default="", max_length=32)
+    remark: str = Field(default="", max_length=REMARK_MAX_LEN)
 
 
 class AvatarUrlIn(BaseModel):
@@ -504,7 +503,7 @@ def parse_interests(raw) -> list:
 def dump_interests(items) -> str:
     cleaned = []
     for x in (items or []):
-        s = str(x).strip()[:24]
+        s = str(x).strip()[:INTEREST_ITEM_MAX_LEN]
         if s and s not in cleaned:
             cleaned.append(s)
     return json.dumps(cleaned[:ALLOWED_INTERESTS_MAX], ensure_ascii=False)
@@ -569,28 +568,60 @@ def list_users(me: str = Depends(require_auth)):
 @app.post("/api/register")
 def register(body: RegisterIn):
     username = body.username.strip()
+    # 账号格式校验
     if not USERNAME_RE.match(username):
-        raise HTTPException(400, "账号只能用字母、数字、下划线或中文，长度 1-32")
+        raise HTTPException(
+            400,
+            f"账号格式不符合要求：仅支持字母、数字、下划线与中文，长度需在 {USERNAME_MIN_LEN}-{USERNAME_MAX_LEN} 位之间"
+        )
+    # 账号重复校验
     if db.query("SELECT username FROM users WHERE username=?", (username,)):
-        raise HTTPException(409, "该账号已被注册")
+        raise HTTPException(409, "该账号已被注册，请更换其他账号")
+    # 密码长度校验
+    password = body.password.strip()
+    if len(password) < PASSWORD_MIN_LEN or len(password) > PASSWORD_MAX_LEN:
+        raise HTTPException(
+            400,
+            f"密码长度不符合要求：需在 {PASSWORD_MIN_LEN}-{PASSWORD_MAX_LEN} 位之间"
+        )
+    # 昵称长度校验
+    nickname = body.nickname.strip()
+    if len(nickname) < NICKNAME_MIN_LEN or len(nickname) > NICKNAME_MAX_LEN:
+        raise HTTPException(
+            400,
+            f"昵称长度不符合要求：需在 {NICKNAME_MIN_LEN}-{NICKNAME_MAX_LEN} 位之间"
+        )
+    # 头像格式校验
     avatar = body.avatar.strip()
     if not _is_safe_avatar(avatar):
-        raise HTTPException(400, "头像只能是 emoji 或上传图片")
-    if body.age < 0 or body.age > 120:
-        raise HTTPException(400, "年龄需在 0-120 之间")
+        raise HTTPException(400, "头像格式不合法：仅支持 emoji 表情或站内上传的图片地址")
+    # 年龄范围校验
+    if body.age < AGE_MIN or body.age > AGE_MAX:
+        raise HTTPException(
+            400,
+            f"年龄输入无效：取值范围需在 {AGE_MIN}-{AGE_MAX} 岁之间"
+        )
+    # 个人简介长度校验
+    bio = body.bio.strip()
+    if len(bio) > BIO_MAX_LEN:
+        raise HTTPException(400, f"个人简介过长：最多支持 {BIO_MAX_LEN} 字")
+    # 兴趣标签数量校验
+    if len(body.interests) > ALLOWED_INTERESTS_MAX:
+        raise HTTPException(400, f"兴趣标签过多：最多支持 {ALLOWED_INTERESTS_MAX} 个")
+
     db.execute(
         "INSERT INTO users(username, password, nickname, gender, bio, avatar, age, interests) VALUES(?,?,?,?,?,?,?,?)",
-        (username, hash_pwd(body.password), body.nickname.strip(), body.gender, body.bio, avatar,
+        (username, hash_pwd(password), nickname, body.gender, bio, avatar,
          body.age, dump_interests(body.interests)),
     )
-    return {"ok": True}
+    return {"ok": True, "message": "注册成功"}
 
 
 @app.post("/api/login")
 def login(body: LoginIn):
     rows = db.query("SELECT * FROM users WHERE username=?", (body.username,))
     if not rows or not verify_pwd(body.password, rows[0]["password"]):
-        raise HTTPException(401, "账号或密码错误")
+        raise HTTPException(401, "账号或密码错误，请检查后重新输入")
     user = rows[0]
     if not user["password"].startswith("pbkdf2$"):
         db.execute("UPDATE users SET password=? WHERE username=?", (hash_pwd(body.password), user["username"]))
@@ -601,16 +632,16 @@ def login(body: LoginIn):
 
 @app.get("/api/messages")
 def get_messages(target: str, me: str = Depends(require_auth)):
+    if not user_exists(target):
+        raise HTTPException(404, "目标用户不存在")
     rows = db.query("SELECT id, sender, recipient, content, ts, read_at, msg_type FROM messages WHERE chat_key=? ORDER BY ts ASC",
                     (get_chat_key(me, target),))
-    # 拉取会话历史即视为送达，避免重连时把看过的消息当成离线消息补推
     mark_delivered([r["id"] for r in rows if r["recipient"] == me])
     return [row_to_msg(r) for r in rows]
 
 
 @app.get("/api/messages/offline")
 def get_offline_messages(me: str = Depends(require_auth)):
-    """拉取尚未推送给我的离线消息，拉取后即标记送达"""
     rows = db.query(
         "SELECT id, sender, recipient, content, ts, read_at, msg_type FROM messages "
         "WHERE recipient=? AND delivered_at IS NULL ORDER BY ts ASC", (me,))
@@ -621,18 +652,22 @@ def get_offline_messages(me: str = Depends(require_auth)):
 @app.post("/api/messages")
 def send_message(body: SendIn, me: str = Depends(require_auth)):
     if body.recipient == me:
-        raise HTTPException(400, "不能给自己发消息")
-    if not db.query("SELECT username FROM users WHERE username=?", (body.recipient,)):
+        raise HTTPException(400, "不能给自己发送消息")
+    if not user_exists(body.recipient):
         raise HTTPException(404, "接收人不存在")
     if is_blocked(me, body.recipient):
-        raise HTTPException(403, "你已把对方拉黑，请先解除拉黑")
+        raise HTTPException(403, "你已把对方拉黑，请先解除拉黑后再发送消息")
     if is_blocked(body.recipient, me):
-        raise HTTPException(403, "对方已把你拉黑，消息发送失败")
+        raise HTTPException(403, "对方已把你拉黑，消息无法发送")
     if not are_friends(me, body.recipient):
-        raise HTTPException(403, "你们还不是好友，请先添加好友")
+        raise HTTPException(403, "你们还不是好友，请先添加好友后再聊天")
+    if len(body.content) > MAX_MSG_LEN:
+        raise HTTPException(400, f"消息内容过长：单条消息最多支持 {MAX_MSG_LEN} 字")
+    
     kind = body.kind if body.kind in ("text", "image", "video") else "text"
     if kind != "text" and not body.content.startswith("/uploads/media/"):
-        raise HTTPException(400, "非法的媒体地址")
+        raise HTTPException(400, "媒体文件地址不合法：仅支持站内上传的媒体文件")
+    
     record = save_message(me, body.recipient, body.content, kind)
     return {"ok": True, "message": record}
 
@@ -692,17 +727,17 @@ async def friend_requests(me: str = Depends(require_auth)):
 async def send_friend_request(body: FriendReqIn, me: str = Depends(require_auth)):
     to = body.to.strip()
     if to == me:
-        raise HTTPException(400, "不能加自己为好友")
+        raise HTTPException(400, "无法添加自己为好友")
     target = db.query("SELECT username, nickname, gender, bio, avatar, age, interests, cover FROM users WHERE username=?", (to,))
     if not target:
-        raise HTTPException(404, "用户不存在")
+        raise HTTPException(404, "目标用户不存在")
     if is_blocked(me, to):
-        raise HTTPException(403, "你已把对方拉黑，请先解除拉黑")
+        raise HTTPException(403, "你已把对方拉黑，请先解除拉黑后再发送好友申请")
     if is_blocked(to, me):
-        raise HTTPException(403, "对方拒收好友申请")
+        raise HTTPException(403, "对方已拒收你的好友申请")
     if are_friends(me, to):
-        raise HTTPException(409, "你们已经是好友了")
-    # 双向同时申请时直接成为好友，省去再一次确认
+        raise HTTPException(409, "你们已经是好友了，无需重复添加")
+    # 双向同时申请时直接成为好友
     if pending_request(to, me):
         db.execute("UPDATE friend_requests SET status='accepted' WHERE from_user=? AND to_user=? AND status='pending'",
                    (to, me))
@@ -717,7 +752,7 @@ async def send_friend_request(body: FriendReqIn, me: str = Depends(require_auth)
             (me, to, "pending", int(time.time() * 1000)),
         )
     await push(to, {"type": "friend_request", "from": me, "user": public_user(target[0])})
-    return {"ok": True}
+    return {"ok": True, "message": "好友申请已发送"}
 
 
 @app.post("/api/friends/respond")
@@ -731,7 +766,7 @@ async def respond_friend_request(body: FriendRespondIn, me: str = Depends(requir
     db.execute("UPDATE friend_requests SET status=? WHERE id=?",
                ("accepted" if body.accept else "rejected", row[0]["id"]))
     if not body.accept:
-        return {"ok": True, "accepted": False}
+        return {"ok": True, "accepted": False, "message": "已拒绝该好友申请"}
     add_friendship(requester, me)
     me_rows = db.query("SELECT username, nickname, gender, bio, avatar, age, interests, cover FROM users WHERE username=?", (me,))
     await push(requester, {"type": "friend_accepted", "from": me,
@@ -745,13 +780,13 @@ async def respond_friend_request(body: FriendRespondIn, me: str = Depends(requir
 async def delete_friend(body: FriendTargetIn, me: str = Depends(require_auth)):
     target = body.target.strip()
     if not target or target == me:
-        raise HTTPException(400, "参数无效")
+        raise HTTPException(400, "参数无效，请指定正确的目标用户")
     if not are_friends(me, target):
-        raise HTTPException(404, "你们还不是好友")
+        raise HTTPException(404, "你们还不是好友，无法执行删除操作")
     remove_friendship(me, target)
     drop_pending_requests(me, target)
     await push(target, {"type": "friend_removed", "by": me})
-    return {"ok": True}
+    return {"ok": True, "message": "已删除好友"}
 
 
 @app.get("/api/blacklist")
@@ -770,35 +805,37 @@ def list_blacklist(me: str = Depends(require_auth)):
 async def add_blacklist(body: FriendTargetIn, me: str = Depends(require_auth)):
     target = body.target.strip()
     if not target or target == me:
-        raise HTTPException(400, "参数无效")
+        raise HTTPException(400, "参数无效，请指定正确的目标用户")
     if not user_exists(target):
-        raise HTTPException(404, "用户不存在")
+        raise HTTPException(404, "目标用户不存在")
     if not is_blocked(me, target):
         db.execute("INSERT INTO blacklist(username, blocked, ts) VALUES(?,?,?)",
                    (me, target, int(time.time() * 1000)))
     # 拉黑即自动解除好友关系，并清掉双方待处理申请
     remove_friendship(me, target)
     drop_pending_requests(me, target)
-    return {"ok": True}
+    return {"ok": True, "message": "已将对方加入黑名单"}
 
 
 @app.post("/api/blacklist/remove")
 def remove_blacklist(body: FriendTargetIn, me: str = Depends(require_auth)):
     target = body.target.strip()
     if not target:
-        raise HTTPException(400, "参数无效")
+        raise HTTPException(400, "参数无效，请指定正确的目标用户")
     db.execute("DELETE FROM blacklist WHERE username=? AND blocked=?", (me, target))
-    return {"ok": True}
+    return {"ok": True, "message": "已将对方移出黑名单"}
 
 
 @app.put("/api/friends/remark")
 def set_friend_remark(body: RemarkIn, me: str = Depends(require_auth)):
     target = body.friend.strip()
     if not target or not are_friends(me, target):
-        raise HTTPException(404, "你们还不是好友")
-    remark = body.remark.strip()[:32]
+        raise HTTPException(404, "你们还不是好友，无法设置备注")
+    remark = body.remark.strip()
+    if len(remark) > REMARK_MAX_LEN:
+        raise HTTPException(400, f"备注过长：最多支持 {REMARK_MAX_LEN} 字")
     db.execute("UPDATE friendships SET remark=? WHERE username=? AND friend=?", (remark, me, target))
-    return {"ok": True, "remark": remark}
+    return {"ok": True, "remark": remark, "message": "备注修改成功"}
 
 
 # ==================== 头像：图片文件存储 ====================
@@ -826,10 +863,10 @@ def _delete_old_avatar(avatar):
 async def upload_avatar(file: UploadFile = File(...), me: Optional[str] = Depends(optional_auth)):
     ext = ALLOWED_IMAGE_TYPES.get((file.content_type or "").lower())
     if not ext:
-        raise HTTPException(400, "仅支持 jpg/png/gif/webp 图片")
+        raise HTTPException(400, "头像格式不支持：仅支持 jpg、png、gif、webp 格式的图片")
     raw = await file.read()
     if len(raw) > MAX_AVATAR_BYTES:
-        raise HTTPException(413, "图片过大，请选择 10MB 以内的图片")
+        raise HTTPException(413, f"头像文件过大：最大支持 {MAX_AVATAR_BYTES // 1024 // 1024}MB，请压缩后重新上传")
     name = "{}_{}{}".format(me or "tmp", secrets.token_hex(8), ext)
     (UPLOAD_DIR / name).write_bytes(raw)
     url = "/uploads/avatars/" + name
@@ -844,11 +881,11 @@ async def upload_avatar(file: UploadFile = File(...), me: Optional[str] = Depend
 async def set_my_avatar(body: AvatarUrlIn, me: str = Depends(require_auth)):
     val = body.avatar.strip()
     if not _is_safe_avatar(val):
-        raise HTTPException(400, "头像只能是 emoji 或站内上传图片 URL")
+        raise HTTPException(400, "头像格式不合法：仅支持 emoji 表情或站内上传的图片地址")
     old = db.query("SELECT avatar FROM users WHERE username=?", (me,))
     _delete_old_avatar(old[0]["avatar"] if old else None)
     db.execute("UPDATE users SET avatar=? WHERE username=?", (val, me))
-    return {"ok": True, "avatar": val}
+    return {"ok": True, "avatar": val, "message": "头像修改成功"}
 
 
 # ==================== 个人资料编辑 / 媒体上传 ====================
@@ -881,35 +918,54 @@ async def update_me(body: ProfileIn, me: str = Depends(require_auth)):
         raise HTTPException(404, "账号不存在")
     cur = row[0]
     sets, args = [], []
+    
     if body.nickname is not None:
         nick = body.nickname.strip()
-        if not (1 <= len(nick) <= 32):
-            raise HTTPException(400, "昵称长度需 1-32")
+        if not (NICKNAME_MIN_LEN <= len(nick) <= NICKNAME_MAX_LEN):
+            raise HTTPException(
+                400,
+                f"昵称长度不符合要求：需在 {NICKNAME_MIN_LEN}-{NICKNAME_MAX_LEN} 位之间"
+            )
         sets.append("nickname=?"); args.append(nick)
+    
     if body.gender is not None:
         sets.append("gender=?"); args.append(body.gender.strip()[:8])
+    
     if body.age is not None:
-        if body.age < 0 or body.age > 120:
-            raise HTTPException(400, "年龄需在 0-120 之间")
+        if body.age < AGE_MIN or body.age > AGE_MAX:
+            raise HTTPException(
+                400,
+                f"年龄输入无效：取值范围需在 {AGE_MIN}-{AGE_MAX} 岁之间"
+            )
         sets.append("age=?"); args.append(int(body.age))
+    
     if body.bio is not None:
-        sets.append("bio=?"); args.append(body.bio.strip()[:255])
+        bio = body.bio.strip()
+        if len(bio) > BIO_MAX_LEN:
+            raise HTTPException(400, f"个人简介过长：最多支持 {BIO_MAX_LEN} 字")
+        sets.append("bio=?"); args.append(bio)
+    
     if body.interests is not None:
+        if len(body.interests) > ALLOWED_INTERESTS_MAX:
+            raise HTTPException(400, f"兴趣标签过多：最多支持 {ALLOWED_INTERESTS_MAX} 个")
         sets.append("interests=?"); args.append(dump_interests(body.interests))
+    
     if body.avatar is not None:
         av = body.avatar.strip()
         if not _is_safe_avatar(av):
-            raise HTTPException(400, "头像只能是 emoji 或站内上传图片 URL")
+            raise HTTPException(400, "头像格式不合法：仅支持 emoji 表情或站内上传的图片地址")
         if av != (cur.get("avatar") or ""):
             _delete_managed_file(cur.get("avatar"))
         sets.append("avatar=?"); args.append(av)
+    
     if body.cover is not None:
         cover = body.cover.strip()
         if not _is_safe_image(cover):
-            raise HTTPException(400, "封面只能使用站内上传图片")
+            raise HTTPException(400, "封面格式不合法：仅支持站内上传的图片地址")
         if cover != (cur.get("cover") or ""):
             _delete_managed_file(cur.get("cover"))
         sets.append("cover=?"); args.append(cover)
+    
     if sets:
         args.append(me)
         db.execute("UPDATE users SET {} WHERE username=?".format(",".join(sets)), tuple(args))
@@ -926,10 +982,14 @@ async def upload_media(file: UploadFile = File(...), me: str = Depends(require_a
         ext = ALLOWED_VIDEO_TYPES.get(ctype)
         kind, limit = "video", MAX_VIDEO_BYTES
     if not ext:
-        raise HTTPException(400, "仅支持 jpg/png/gif/webp 图片或 mp4/webm/mov 视频")
+        raise HTTPException(
+            400,
+            "文件格式不支持：图片仅支持 jpg/png/gif/webp，视频仅支持 mp4/webm/mov"
+        )
     raw = await file.read()
     if len(raw) > limit:
-        raise HTTPException(413, "文件过大：图片上限 5MB，视频上限 50MB")
+        limit_mb = limit // 1024 // 1024
+        raise HTTPException(413, f"文件大小超出限制：{kind}类文件最大支持 {limit_mb}MB")
     name = "{}_{}{}".format(me, secrets.token_hex(8), ext)
     (MEDIA_DIR / name).write_bytes(raw)
     return {"url": "/uploads/media/" + name, "kind": kind}
@@ -971,7 +1031,6 @@ async def push(username: str, payload: dict) -> bool:
 
 
 def mark_delivered(msg_ids) -> None:
-    """把消息标记为已送达（已实时推送成功 / 已上线补推 / 已被拉取历史）"""
     ids = [i for i in (msg_ids or []) if i]
     if not ids:
         return
@@ -981,7 +1040,6 @@ def mark_delivered(msg_ids) -> None:
 
 
 async def send_offline_messages(websocket: WebSocket, username: str):
-    """连上 WS 后补推离线期间收到的消息（按现有的 message 事件下发，前端无需改协议）"""
     rows = db.query(
         "SELECT id, sender, recipient, content, ts, read_at, msg_type FROM messages "
         "WHERE recipient=? AND delivered_at IS NULL ORDER BY ts ASC LIMIT 200",
@@ -1003,7 +1061,7 @@ async def chat_ws(websocket: WebSocket, username: str):
     connected[username] = websocket
     peers = [u for u in connected if u != username]
     await websocket.send_text(json.dumps({"type": "presence_sync", "users": peers}, ensure_ascii=False))
-    await send_offline_messages(websocket, username)   # 先补推离线期间的消息
+    await send_offline_messages(websocket, username)
     await broadcast_presence(username, True)
     try:
         while True:
@@ -1011,7 +1069,7 @@ async def chat_ws(websocket: WebSocket, username: str):
             try:
                 data = json.loads(raw)
             except json.JSONDecodeError:
-                await websocket.send_text(json.dumps({"type": "error", "msg": "非法 JSON"}))
+                await websocket.send_text(json.dumps({"type": "error", "msg": "消息格式错误：请发送合法的 JSON 格式数据"}))
                 continue
 
             mtype = data.get("type")
@@ -1032,34 +1090,38 @@ async def chat_ws(websocket: WebSocket, username: str):
                 if kind not in ("text", "image", "video"):
                     kind = "text"
                 if kind == "text":
-                    if not content or len(content) > MAX_MSG_LEN:
+                    if not content:
                         await websocket.send_text(json.dumps(
-                            {"type": "error", "msg": "内容为空或超过 {} 字".format(MAX_MSG_LEN)}, ensure_ascii=False))
+                            {"type": "error", "msg": "消息内容不能为空"}, ensure_ascii=False))
+                        continue
+                    if len(content) > MAX_MSG_LEN:
+                        await websocket.send_text(json.dumps(
+                            {"type": "error", "msg": f"消息内容过长：单条消息最多支持 {MAX_MSG_LEN} 字"}, ensure_ascii=False))
                         continue
                 elif not content.startswith("/uploads/media/"):
                     await websocket.send_text(json.dumps(
-                        {"type": "error", "msg": "非法的媒体地址"}, ensure_ascii=False))
+                        {"type": "error", "msg": "媒体文件地址不合法：仅支持站内上传的媒体文件"}, ensure_ascii=False))
                     continue
                 if not to or to == username or not user_exists(to):
                     await websocket.send_text(json.dumps(
-                        {"type": "error", "msg": "接收人无效"}, ensure_ascii=False))
+                        {"type": "error", "msg": "接收用户无效，请检查对方账号是否正确"}, ensure_ascii=False))
                     continue
                 if is_blocked(username, to):
                     await websocket.send_text(json.dumps(
-                        {"type": "error", "msg": "你已把对方拉黑，请先解除拉黑"}, ensure_ascii=False))
+                        {"type": "error", "msg": "你已把对方拉黑，请先解除拉黑后再发送消息"}, ensure_ascii=False))
                     continue
                 if is_blocked(to, username):
                     await websocket.send_text(json.dumps(
-                        {"type": "error", "msg": "对方已把你拉黑，消息发送失败"}, ensure_ascii=False))
+                        {"type": "error", "msg": "对方已把你拉黑，消息无法发送"}, ensure_ascii=False))
                     continue
                 if not are_friends(username, to):
                     await websocket.send_text(json.dumps(
-                        {"type": "error", "msg": "你们还不是好友，请先添加好友"}, ensure_ascii=False))
+                        {"type": "error", "msg": "你们还不是好友，请先添加好友后再聊天"}, ensure_ascii=False))
                     continue
                 record = save_message(username, to, content, kind)
                 await websocket.send_text(json.dumps({"type": "ack", "data": record}, ensure_ascii=False))
                 if await push(to, {"type": "message", "data": record}):
-                    mark_delivered([record.get("id")])   # 实时推送成功，重连时不再补推
+                    mark_delivered([record.get("id")])
     except WebSocketDisconnect:
         pass
     finally:
@@ -1079,7 +1141,6 @@ async def broadcast_presence(username: str, online: bool):
 
 
 # ==================== 入口 ====================
-# 建库/建表由 startup 事件触发，构建阶段不执行
 if __name__ == "__main__":
     print(f"WebSocket 后端启动： http://127.0.0.1:{PORT}   （数据库：{DB_TYPE}）")
     uvicorn.run(app, host="0.0.0.0", port=PORT)

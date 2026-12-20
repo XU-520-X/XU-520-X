@@ -26,6 +26,8 @@ TOKEN_TTL = int(os.getenv("TOKEN_TTL", str(7 * 24 * 3600)))
 
 # 输入限制常量
 MAX_MSG_LEN = 2000
+MAX_POST_LEN = 2000
+MAX_REPORT_DETAIL_LEN = 500
 USERNAME_MIN_LEN = 1
 USERNAME_MAX_LEN = 32
 PASSWORD_MIN_LEN = 6
@@ -67,6 +69,7 @@ def load_secret_key() -> str:
 
 SECRET_KEY = load_secret_key()
 
+# ==================== 数据库 DDL（SQLite + MySQL 双引擎） ====================
 DDL_SQLITE = [
     """CREATE TABLE IF NOT EXISTS users(
         username TEXT PRIMARY KEY,
@@ -106,6 +109,41 @@ DDL_SQLITE = [
         blocked TEXT NOT NULL,
         ts INTEGER NOT NULL,
         PRIMARY KEY(username, blocked))""",
+    # 新增：动态表
+    """CREATE TABLE IF NOT EXISTS posts(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        author TEXT NOT NULL,
+        content TEXT NOT NULL,
+        media TEXT,
+        ts INTEGER NOT NULL)""",
+    "CREATE INDEX IF NOT EXISTS idx_post_author ON posts(author, ts DESC)",
+    # 新增：点赞表（多态设计）
+    """CREATE TABLE IF NOT EXISTS likes(
+        username TEXT NOT NULL,
+        target TEXT NOT NULL,
+        target_type TEXT NOT NULL,
+        ts INTEGER NOT NULL,
+        PRIMARY KEY(username, target, target_type))""",
+    # 新增：通知表
+    """CREATE TABLE IF NOT EXISTS notifications(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT NOT NULL,
+        from_user TEXT,
+        ntype TEXT NOT NULL,
+        content TEXT,
+        target TEXT,
+        read_at INTEGER,
+        ts INTEGER NOT NULL)""",
+    "CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(username, read_at, ts DESC)",
+    # 新增：举报表
+    """CREATE TABLE IF NOT EXISTS reports(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        reporter TEXT NOT NULL,
+        target TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        detail TEXT,
+        status TEXT DEFAULT 'pending',
+        ts INTEGER NOT NULL)""",
 ]
 
 DDL_MYSQL = [
@@ -147,6 +185,41 @@ DDL_MYSQL = [
         blocked VARCHAR(64) NOT NULL,
         ts BIGINT NOT NULL,
         PRIMARY KEY(username, blocked))""",
+    # 新增：动态表
+    """CREATE TABLE IF NOT EXISTS posts(
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        author VARCHAR(64) NOT NULL,
+        content TEXT NOT NULL,
+        media VARCHAR(255),
+        ts BIGINT NOT NULL,
+        INDEX idx_post_author(author, ts DESC))""",
+    # 新增：点赞表
+    """CREATE TABLE IF NOT EXISTS likes(
+        username VARCHAR(64) NOT NULL,
+        target VARCHAR(64) NOT NULL,
+        target_type VARCHAR(16) NOT NULL,
+        ts BIGINT NOT NULL,
+        PRIMARY KEY(username, target, target_type))""",
+    # 新增：通知表
+    """CREATE TABLE IF NOT EXISTS notifications(
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        username VARCHAR(64) NOT NULL,
+        from_user VARCHAR(64),
+        ntype VARCHAR(32) NOT NULL,
+        content TEXT,
+        target VARCHAR(64),
+        read_at BIGINT,
+        ts BIGINT NOT NULL,
+        INDEX idx_notif_user(username, read_at, ts DESC))""",
+    # 新增：举报表
+    """CREATE TABLE IF NOT EXISTS reports(
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        reporter VARCHAR(64) NOT NULL,
+        target VARCHAR(64) NOT NULL,
+        reason VARCHAR(32) NOT NULL,
+        detail TEXT,
+        status VARCHAR(16) DEFAULT 'pending',
+        ts BIGINT NOT NULL)""",
 ]
 
 
@@ -396,7 +469,156 @@ def mark_messages_read(me: str, peer: str) -> int:
     return cur.rowcount or 0
 
 
-# ==================== 应用与模型 ====================
+# ==================== 动态、点赞、通知、举报工具函数 ====================
+def create_post(author: str, content: str, media: str = "") -> dict:
+    ts = int(time.time() * 1000)
+    cur = db.execute(
+        "INSERT INTO posts(author, content, media, ts) VALUES(?,?,?,?)",
+        (author, content, media, ts),
+    )
+    return {
+        "id": getattr(cur, "lastrowid", None),
+        "author": author,
+        "content": content,
+        "media": media,
+        "ts": ts,
+    }
+
+
+def get_post_by_id(post_id: int) -> Optional[dict]:
+    rows = db.query("SELECT * FROM posts WHERE id=?", (post_id,))
+    return rows[0] if rows else None
+
+
+def list_feed(limit: int = 50, offset: int = 0) -> list:
+    rows = db.query(
+        "SELECT p.id, p.author, p.content, p.media, p.ts, u.nickname, u.avatar "
+        "FROM posts p JOIN users u ON p.author = u.username "
+        "ORDER BY p.ts DESC LIMIT ? OFFSET ?",
+        (limit, offset),
+    )
+    return rows
+
+
+def list_user_posts(username: str) -> list:
+    rows = db.query(
+        "SELECT id, author, content, media, ts FROM posts WHERE author=? ORDER BY ts DESC",
+        (username,),
+    )
+    return rows
+
+
+def has_liked(username: str, target: str, target_type: str) -> bool:
+    return bool(db.query(
+        "SELECT 1 AS x FROM likes WHERE username=? AND target=? AND target_type=?",
+        (username, target, target_type),
+    ))
+
+
+def add_like(username: str, target: str, target_type: str) -> bool:
+    if has_liked(username, target, target_type):
+        return False
+    ts = int(time.time() * 1000)
+    db.execute(
+        "INSERT INTO likes(username, target, target_type, ts) VALUES(?,?,?,?)",
+        (username, target, target_type, ts),
+    )
+    return True
+
+
+def remove_like(username: str, target: str, target_type: str) -> bool:
+    cur = db.execute(
+        "DELETE FROM likes WHERE username=? AND target=? AND target_type=?",
+        (username, target, target_type),
+    )
+    return (cur.rowcount or 0) > 0
+
+
+def list_likes(target: str, target_type: str) -> list:
+    rows = db.query(
+        "SELECT l.username, l.ts, u.nickname, u.avatar "
+        "FROM likes l JOIN users u ON l.username = u.username "
+        "WHERE l.target=? AND l.target_type=? ORDER BY l.ts DESC",
+        (target, target_type),
+    )
+    return rows
+
+
+def create_notification(
+    username: str,
+    ntype: str,
+    from_user: Optional[str] = None,
+    content: str = "",
+    target: str = "",
+) -> dict:
+    ts = int(time.time() * 1000)
+    cur = db.execute(
+        "INSERT INTO notifications(username, from_user, ntype, content, target, ts) VALUES(?,?,?,?,?,?)",
+        (username, from_user, ntype, content, target, ts),
+    )
+    return {
+        "id": getattr(cur, "lastrowid", None),
+        "username": username,
+        "from_user": from_user,
+        "ntype": ntype,
+        "content": content,
+        "target": target,
+        "read": False,
+        "ts": ts,
+    }
+
+
+def list_notifications(username: str, only_unread: bool = False) -> list:
+    sql = "SELECT id, from_user, ntype, content, target, read_at, ts FROM notifications WHERE username=?"
+    args = [username]
+    if only_unread:
+        sql += " AND read_at IS NULL"
+    sql += " ORDER BY ts DESC LIMIT 100"
+    rows = db.query(sql, tuple(args))
+    return [
+        {
+            "id": r["id"],
+            "from_user": r["from_user"],
+            "ntype": r["ntype"],
+            "content": r["content"],
+            "target": r["target"],
+            "read": bool(r["read_at"]),
+            "ts": int(r["ts"]),
+        }
+        for r in rows
+    ]
+
+
+def mark_notifications_read(username: str, ids: list[int]) -> int:
+    if not ids:
+        return 0
+    ts = int(time.time() * 1000)
+    placeholders = ",".join(["?"] * len(ids))
+    cur = db.execute(
+        f"UPDATE notifications SET read_at=? WHERE username=? AND id IN ({placeholders}) AND read_at IS NULL",
+        (ts, username, *ids),
+    )
+    return cur.rowcount or 0
+
+
+def create_report(reporter: str, target: str, reason: str, detail: str = "") -> dict:
+    ts = int(time.time() * 1000)
+    cur = db.execute(
+        "INSERT INTO reports(reporter, target, reason, detail, status, ts) VALUES(?,?,?,?,?,?)",
+        (reporter, target, reason, detail, "pending", ts),
+    )
+    return {
+        "id": getattr(cur, "lastrowid", None),
+        "reporter": reporter,
+        "target": target,
+        "reason": reason,
+        "detail": detail,
+        "status": "pending",
+        "ts": ts,
+    }
+
+
+# ==================== 应用与请求模型 ====================
 app = FastAPI(title="交友平台 WebSocket 后端")
 app.add_middleware(
     CORSMiddleware,
@@ -483,6 +705,27 @@ class ProfileIn(BaseModel):
     interests: Optional[list] = None
     avatar: Optional[str] = None
     cover: Optional[str] = None
+
+
+# 新增：业务请求模型
+class PostCreateIn(BaseModel):
+    content: str = Field(min_length=1, max_length=MAX_POST_LEN)
+    media: str = ""
+
+
+class LikeIn(BaseModel):
+    target: str
+    target_type: str = "post"
+
+
+class ReportIn(BaseModel):
+    target: str
+    reason: str
+    detail: str = Field(default="", max_length=MAX_REPORT_DETAIL_LEN)
+
+
+class NotificationReadIn(BaseModel):
+    ids: list[int] = Field(default_factory=list)
 
 
 USER_PUBLIC_COLS = "username, nickname, gender, bio, avatar, age, interests, cover"
@@ -743,15 +986,19 @@ async def send_friend_request(body: FriendReqIn, me: str = Depends(require_auth)
                    (to, me))
         add_friendship(me, to)
         me_rows = db.query("SELECT username, nickname, gender, bio, avatar, age, interests, cover FROM users WHERE username=?", (me,))
+        notif_data = create_notification(to, "friend_accepted", from_user=me, content="已接受你的好友申请", target=me)
         await push(to, {"type": "friend_accepted", "from": me,
                         "user": public_user(me_rows[0]) if me_rows else {"username": me}})
+        await push(to, {"type": "notification", "data": notif_data})
         return {"ok": True, "accepted": True, "friend": public_user(target[0])}
     if not pending_request(me, to):
         db.execute(
             "INSERT INTO friend_requests(from_user, to_user, status, ts) VALUES(?,?,?,?)",
             (me, to, "pending", int(time.time() * 1000)),
         )
+    notif_data = create_notification(to, "friend_request", from_user=me, content="收到新的好友申请", target=me)
     await push(to, {"type": "friend_request", "from": me, "user": public_user(target[0])})
+    await push(to, {"type": "notification", "data": notif_data})
     return {"ok": True, "message": "好友申请已发送"}
 
 
@@ -769,8 +1016,10 @@ async def respond_friend_request(body: FriendRespondIn, me: str = Depends(requir
         return {"ok": True, "accepted": False, "message": "已拒绝该好友申请"}
     add_friendship(requester, me)
     me_rows = db.query("SELECT username, nickname, gender, bio, avatar, age, interests, cover FROM users WHERE username=?", (me,))
+    notif_data = create_notification(requester, "friend_accepted", from_user=me, content="已接受你的好友申请", target=me)
     await push(requester, {"type": "friend_accepted", "from": me,
                            "user": public_user(me_rows[0]) if me_rows else {"username": me}})
+    await push(requester, {"type": "notification", "data": notif_data})
     other = db.query("SELECT username, nickname, gender, bio, avatar, age, interests, cover FROM users WHERE username=?", (requester,))
     return {"ok": True, "accepted": True, "friend": public_user(other[0]) if other else {"username": requester}}
 
@@ -1001,6 +1250,119 @@ def get_profile(username: str, me: str = Depends(require_auth)):
     if not rows:
         raise HTTPException(404, "用户不存在")
     return public_user(rows[0])
+
+
+# ==================== 新增：动态广场接口 ====================
+@app.post("/api/posts")
+async def create_post_endpoint(body: PostCreateIn, me: str = Depends(require_auth)):
+    content = body.content.strip()
+    media = body.media.strip()
+    if media and not media.startswith("/uploads/media/"):
+        raise HTTPException(400, "媒体文件地址不合法：仅支持站内上传的媒体文件")
+    post = create_post(me, content, media)
+    return {"ok": True, "post": post}
+
+
+@app.get("/api/feed")
+def get_feed(limit: int = 50, offset: int = 0, me: str = Depends(require_auth)):
+    limit = min(max(1, limit), 100)
+    posts = list_feed(limit, offset)
+    return {"list": posts, "total": len(posts)}
+
+
+@app.get("/api/posts")
+def get_user_posts(author: str, me: str = Depends(require_auth)):
+    if not user_exists(author):
+        raise HTTPException(404, "目标用户不存在")
+    posts = list_user_posts(author)
+    return {"list": posts, "author": author}
+
+
+# ==================== 新增：点赞接口 ====================
+@app.post("/api/likes")
+async def like_target(body: LikeIn, me: str = Depends(require_auth)):
+    target = body.target.strip()
+    target_type = body.target_type.strip()
+    if not target or not target_type:
+        raise HTTPException(400, "参数无效：目标和类型不能为空")
+    if target_type == "post":
+        if not get_post_by_id(int(target)):
+            raise HTTPException(404, "动态不存在")
+
+    added = add_like(me, target, target_type)
+    # 点赞成功后给动态作者发通知并实时推送
+    if added and target_type == "post":
+        post = get_post_by_id(int(target))
+        if post and post["author"] != me:
+            notif = create_notification(
+                post["author"],
+                "like_post",
+                from_user=me,
+                content="赞了你的动态",
+                target=str(post["id"]),
+            )
+            await push(post["author"], {"type": "notification", "data": notif})
+    return {"ok": True, "liked": added}
+
+
+@app.delete("/api/likes")
+def unlike_target(body: LikeIn, me: str = Depends(require_auth)):
+    removed = remove_like(me, body.target.strip(), body.target_type.strip())
+    return {"ok": True, "removed": removed}
+
+
+@app.get("/api/likes")
+def get_likes(target: str, target_type: str = "post", me: str = Depends(require_auth)):
+    likes = list_likes(target, target_type)
+    return {"list": likes, "count": len(likes)}
+
+
+# ==================== 新增：通知中心接口 ====================
+@app.get("/api/notifications")
+def get_notifications(only_unread: bool = False, me: str = Depends(require_auth)):
+    notifs = list_notifications(me, only_unread=only_unread)
+    unread_count = sum(1 for n in notifs if not n["read"])
+    return {"list": notifs, "unread_count": unread_count}
+
+
+@app.post("/api/notifications/read")
+def read_notifications(body: NotificationReadIn, me: str = Depends(require_auth)):
+    count = mark_notifications_read(me, body.ids)
+    return {"ok": True, "updated": count}
+
+
+# ==================== 新增：举报接口 ====================
+@app.post("/api/reports")
+async def submit_report(body: ReportIn, me: str = Depends(require_auth)):
+    target = body.target.strip()
+    reason = body.reason.strip()
+    if not target or not reason:
+        raise HTTPException(400, "举报目标和原因不能为空")
+
+    allowed_reasons = {"spam", "harassment", "fake", "other"}
+    if reason not in allowed_reasons:
+        raise HTTPException(400, f"举报原因无效，可选值：{', '.join(allowed_reasons)}")
+
+    report = create_report(me, target, reason, body.detail.strip())
+
+    # 举报用户时自动拉黑并解除好友关系
+    if user_exists(target) and not is_blocked(me, target):
+        db.execute(
+            "INSERT INTO blacklist(username, blocked, ts) VALUES(?,?,?)",
+            (me, target, int(time.time() * 1000)),
+        )
+        remove_friendship(me, target)
+        drop_pending_requests(me, target)
+
+    # 发送系统通知
+    notif = create_notification(
+        me,
+        "system",
+        content="您的举报已提交，我们会尽快处理",
+        target=str(report["id"]),
+    )
+    await push(me, {"type": "notification", "data": notif})
+    return {"ok": True, "report": report}
 
 
 # ==================== WebSocket：在线表 + 实时推送 ====================

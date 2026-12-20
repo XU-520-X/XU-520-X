@@ -1,6 +1,3 @@
-以下是整合了**动态广场、点赞、通知中心、举报、黑名单、用户主页增强**全部功能的完整前端代码，和你现有后端接口完全对应，可直接保存为 `交友.html` 替换原文件运行。
-
-```
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -221,7 +218,7 @@
             font-size: 13px;
             cursor: pointer;
         }
-        /* 聊天页 */
+        /* 聊天页【修复重点】 */
         .chat-page {
             display: none;
             height: 100vh;
@@ -282,13 +279,13 @@
         }
         .chat-messages {
             flex: 1;
-            min-height: 0;
+            min-height: 0;  /* 关键修复！防止挤压 */
             padding: 16px;
             overflow-y: auto;
             background: #ededed;
         }
         .chat-input-bar {
-            flex-shrink: 0;
+            flex-shrink: 0; /* 输入框区域固定不压缩 */
             padding: 12px 16px;
             border-top: 1px solid #eee;
             display: flex;
@@ -442,7 +439,7 @@
         .hidden {
             display: none !important;
         }
-        /* 消息已读状态 */
+        /* 消息已读状态：✓ 已发送 / ✓✓ 已读 */
         .msg-status {
             font-size: 11px;
             color: #b7bcc7;
@@ -453,7 +450,7 @@
         .msg-status.read {
             color: #4a90e2;
         }
-        /* 广场好友按钮 */
+        /* 广场好友按钮的三种态 */
         .btn-friend {
             padding: 6px 14px;
             border: none;
@@ -512,7 +509,7 @@
         .avatar-edit .emoji-row {
             justify-content: center;
         }
-        /* 兴趣标签选择器 */
+        /* ===== 兴趣标签选择器 ===== */
         .tag-wrap {
             display: flex;
             flex-wrap: wrap;
@@ -560,7 +557,7 @@
             font-weight: 400;
             margin-left: 8px;
         }
-        /* 聊天媒体消息 */
+        /* ===== 聊天媒体消息（图片 / 短视频）===== */
         .msg-avatar { cursor: pointer; }
         .msg-bubble.media { padding: 4px; background: transparent; }
         .msg-media {
@@ -587,7 +584,7 @@
             max-height: 100%;
             border-radius: 6px;
         }
-        /* 聊天顶栏头像 */
+        /* 聊天顶栏头像：点开对方主页 */
         .chat-avatar {
             width: 34px;
             height: 34px;
@@ -595,7 +592,7 @@
             overflow: hidden;
             cursor: pointer;
             flex-shrink: 0;
-            margin-left: auto;
+            margin-left: auto;    /* 顶栏居中标题不占位，头像靠最右 */
             background: linear-gradient(135deg, #f093fb, #f5576c);
             color: #fff;
             display: flex;
@@ -604,7 +601,7 @@
             font-size: 15px;
         }
         .chat-avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
-        /* 用户主页 / 资料编辑弹窗 */
+        /* ===== 用户主页 / 资料编辑弹窗 ===== */
         .modal-mask {
             position: fixed;
             left: 0; top: 0; right: 0; bottom: 0;
@@ -728,229 +725,6 @@
             max-width: 70%;
             text-align: right;
         }
-
-        /* ===== 新增：动态广场样式 ===== */
-        .post-publish-box {
-            background: #fff;
-            border-radius: 12px;
-            padding: 14px;
-            margin-bottom: 16px;
-            border: 1px solid #f0f0f0;
-        }
-        .post-publish-box textarea {
-            width: 100%;
-            min-height: 80px;
-            border: none;
-            outline: none;
-            resize: none;
-            font-size: 15px;
-            line-height: 1.5;
-            font-family: inherit;
-        }
-        .post-publish-tool {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-top: 8px;
-            padding-top: 10px;
-            border-top: 1px solid #f5f5f5;
-        }
-        .post-media-preview {
-            margin-top: 10px;
-        }
-        .post-media-preview img {
-            max-width: 180px;
-            max-height: 180px;
-            border-radius: 8px;
-            object-fit: cover;
-        }
-        .post-list {
-            display: flex;
-            flex-direction: column;
-            gap: 14px;
-        }
-        .post-card {
-            background: #fff;
-            border-radius: 12px;
-            padding: 14px;
-            border: 1px solid #f0f0f0;
-        }
-        .post-header {
-            display: flex;
-            align-items: center;
-            margin-bottom: 10px;
-        }
-        .post-header .avatar {
-            width: 42px;
-            height: 42px;
-            font-size: 18px;
-            margin-right: 10px;
-            cursor: pointer;
-        }
-        .post-author-info {
-            flex: 1;
-        }
-        .post-author-name {
-            font-weight: 500;
-            font-size: 15px;
-            margin-bottom: 2px;
-            cursor: pointer;
-        }
-        .post-time {
-            font-size: 12px;
-            color: #999;
-        }
-        .post-more {
-            color: #999;
-            cursor: pointer;
-            font-size: 18px;
-            padding: 0 4px;
-        }
-        .post-content {
-            font-size: 15px;
-            line-height: 1.6;
-            color: #333;
-            margin-bottom: 10px;
-            word-break: break-all;
-            white-space: pre-wrap;
-        }
-        .post-media {
-            margin-bottom: 10px;
-        }
-        .post-media img {
-            max-width: 100%;
-            max-height: 360px;
-            border-radius: 8px;
-            cursor: zoom-in;
-        }
-        .post-actions {
-            display: flex;
-            align-items: center;
-            gap: 20px;
-            padding-top: 10px;
-            border-top: 1px solid #f5f5f5;
-            color: #666;
-            font-size: 14px;
-        }
-        .post-action-item {
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            gap: 4px;
-            user-select: none;
-        }
-        .post-action-item.liked {
-            color: #f56c6c;
-        }
-
-        /* ===== 新增：通知列表样式 ===== */
-        .notif-section {
-            margin-bottom: 16px;
-        }
-        .notif-item {
-            display: flex;
-            align-items: flex-start;
-            padding: 12px 14px;
-            border-radius: 12px;
-            background: #f8f9fc;
-            margin-bottom: 8px;
-            position: relative;
-        }
-        .notif-item.unread {
-            background: #fff7f0;
-        }
-        .notif-item .avatar {
-            width: 38px;
-            height: 38px;
-            font-size: 16px;
-            margin-right: 10px;
-            flex-shrink: 0;
-        }
-        .notif-content {
-            flex: 1;
-            font-size: 14px;
-            line-height: 1.5;
-        }
-        .notif-content .notif-title {
-            color: #333;
-            margin-bottom: 2px;
-        }
-        .notif-content .notif-time {
-            font-size: 12px;
-            color: #999;
-        }
-        .notif-dot {
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-            background: #f56c6c;
-            position: absolute;
-            right: 12px;
-            top: 14px;
-        }
-
-        /* ===== 新增：举报样式 ===== */
-        #reportReasonRow .tag-chip {
-            margin-bottom: 6px;
-        }
-        #reportReasonRow .tag-chip.on {
-            background: #f56c6c;
-            color: #fff;
-        }
-
-        /* ===== 新增：黑名单样式 ===== */
-        .blacklist-item {
-            display: flex;
-            align-items: center;
-            padding: 10px 0;
-            border-bottom: 1px solid #f5f5f5;
-        }
-        .blacklist-item:last-child {
-            border-bottom: none;
-        }
-        .blacklist-item .avatar {
-            width: 42px;
-            height: 42px;
-            font-size: 18px;
-            margin-right: 10px;
-        }
-        .blacklist-info {
-            flex: 1;
-        }
-        .blacklist-name {
-            font-size: 15px;
-            margin-bottom: 2px;
-        }
-        .blacklist-time {
-            font-size: 12px;
-            color: #999;
-        }
-        .btn-unblock {
-            padding: 4px 12px;
-            border: 1px solid #ddd;
-            background: #fff;
-            border-radius: 16px;
-            font-size: 13px;
-            cursor: pointer;
-            color: #666;
-        }
-
-        /* 用户主页动态区 */
-        .pm-posts-section {
-            margin-top: 16px;
-            padding-top: 12px;
-            border-top: 1px dashed #eee;
-        }
-        .pm-post-item {
-            padding: 8px 0;
-            border-bottom: 1px solid #f8f8f8;
-            font-size: 14px;
-            color: #555;
-            line-height: 1.5;
-        }
-        .pm-post-item:last-child {
-            border-bottom: none;
-        }
     </style>
 </head>
 <body>
@@ -1045,28 +819,10 @@
             <div id="userList"></div>
         </div>
 
-        <!-- 动态页 -->
-        <div id="tabPosts" class="hidden">
-            <div class="page-title">动态广场</div>
-            <div class="post-publish-box">
-                <textarea id="postContent" placeholder="分享你的新鲜事..." maxlength="2000"></textarea>
-                <div class="post-publish-tool">
-                    <label class="upload-btn">
-                        🖼️ 配图
-                        <input type="file" id="postMediaInput" accept="image/*" hidden onchange="handlePostMediaPick(event)">
-                    </label>
-                    <button class="btn-small" onclick="publishPost()">发布</button>
-                </div>
-                <div id="postMediaPreview" class="post-media-preview hidden"></div>
-            </div>
-            <div id="postList" class="post-list"></div>
-        </div>
-
         <!-- 消息页 -->
         <div id="tabMessage" class="hidden">
             <div class="page-title">消息</div>
             <div id="friendReqSection"></div>
-            <div class="notif-section" id="notifSection"></div>
             <div id="chatList"></div>
         </div>
 
@@ -1104,10 +860,6 @@
                 <span class="profile-label">兴趣爱好</span>
                 <span class="pi-tags" id="myInterests"></span>
             </div>
-            <div class="profile-item" style="cursor:pointer;" onclick="openBlacklistPage()">
-                <span class="profile-label">黑名单</span>
-                <span style="color:#999;">查看 &gt;</span>
-            </div>
             <button class="btn-primary" style="margin-top:20px;" onclick="openProfileEdit()">编辑资料</button>
             <button class="btn-logout" onclick="handleLogout()">退出登录</button>
         </div>
@@ -1116,13 +868,7 @@
     <!-- 底部导航 -->
     <div class="nav-bar">
         <div class="nav-item active" onclick="switchTab('square', this)">广场</div>
-        <div class="nav-item" onclick="switchTab('posts', this)">动态</div>
-        <div class="nav-item" onclick="switchTab('message', this)">
-            消息
-            <span class="nav-badge" id="unreadBadge"></span>
-            <span class="nav-badge" id="notifBadge" style="background:#ff9800;"></span>
-            <span class="nav-badge" id="reqBadge" style="background:#4a90e2;"></span>
-        </div>
+        <div class="nav-item" onclick="switchTab('message', this)">消息<span class="nav-badge" id="unreadBadge"></span><span class="nav-badge" id="reqBadge" style="background:#4a90e2;"></span></div>
         <div class="nav-item" onclick="switchTab('profile', this)">我的</div>
     </div>
 </div>
@@ -1216,41 +962,6 @@
     </div>
 </div>
 
-<!-- 举报弹窗 -->
-<div class="modal-mask hidden" id="reportModal" onclick="if(event.target===this)closeReportModal()">
-    <div class="modal-card">
-        <span class="modal-close" onclick="closeReportModal()">×</span>
-        <div class="pe-head">举报</div>
-        <div class="pe-body">
-            <div class="pe-row">
-                <label>举报原因</label>
-                <div class="tag-wrap" id="reportReasonRow">
-                    <span class="tag-chip" onclick="selectReportReason(this, 'spam')">垃圾广告</span>
-                    <span class="tag-chip" onclick="selectReportReason(this, 'harassment')">骚扰辱骂</span>
-                    <span class="tag-chip" onclick="selectReportReason(this, 'fake')">虚假信息</span>
-                    <span class="tag-chip" onclick="selectReportReason(this, 'other')">其他</span>
-                </div>
-            </div>
-            <div class="pe-row">
-                <label>详细描述（选填）</label>
-                <textarea id="reportDetail" rows="3" maxlength="500" placeholder="请补充具体情况"></textarea>
-            </div>
-            <button class="btn-primary" onclick="submitReport()">提交举报</button>
-        </div>
-    </div>
-</div>
-
-<!-- 黑名单弹窗 -->
-<div class="modal-mask hidden" id="blacklistModal" onclick="if(event.target===this)closeBlacklistModal()">
-    <div class="modal-card">
-        <span class="modal-close" onclick="closeBlacklistModal()">×</span>
-        <div class="pe-head">黑名单</div>
-        <div class="pe-body" id="blacklistList">
-            <div class="empty-tip">暂无拉黑记录</div>
-        </div>
-    </div>
-</div>
-
 <!-- 图片 / 视频放大查看 -->
 <div class="media-viewer hidden" id="mediaViewer" onclick="closeMediaViewer()">
     <div id="mediaViewerBody" onclick="event.stopPropagation()"></div>
@@ -1289,27 +1000,29 @@
     let currentChatTarget = null;
 
     // ==================== 后端接入层 ====================
+    // 策略：启动时探测 /api/health，连得上就走服务器 + WebSocket；
+    //       连不上则 serverMode=false，所有读写回退到原来的 localStorage，页面不会白屏。
     const API_BASE = location.protocol.indexOf('http') === 0 ? '' : 'http://127.0.0.1:8000';
     const WS_BASE = location.protocol.indexOf('http') === 0
         ? (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host
         : 'ws://127.0.0.1:8000';
 
     let serverMode = false;
-    let userCache = [];
+    let userCache = [];              // 用户列表缓存，openChat 需要同步取用
     let ws = null;
     let wsRetry = 0;
-    let authToken = safeGet('token') || '';
-    const onlineUsers = new Set();
-    const unread = {};
-    const friends = new Set();
-    const outgoingReq = new Set();
-    let incomingReq = [];
+    let authToken = safeGet('token') || '';   // 登录后后端下发的签名 token
+    const onlineUsers = new Set();   // presence 在线名单
+    const unread = {};               // 未读消息数 {username: n}
+    const friends = new Set();       // 已是好友的用户名
+    const outgoingReq = new Set();   // 我发出、待对方同意的申请
+    let incomingReq = [];            // 别人发我的待处理申请 [{username,nickname,...}]
 
     async function api(path, method, body) {
         const opt = { method: method || 'GET', headers: {} };
         if (body !== undefined) {
             if (body instanceof FormData) {
-                opt.body = body;
+                opt.body = body;   // 上传文件：浏览器自动带 multipart 边界，不要手设 Content-Type
             } else {
                 opt.headers['Content-Type'] = 'application/json';
                 opt.body = JSON.stringify(body);
@@ -1323,6 +1036,7 @@
                 const j = await res.json();
                 if (typeof j.detail === 'string') msg = j.detail;
             } catch (e) {}
+            // 凭证失效：除了登录本身，其余 401 一律强制退回登录页，免得页面在死会话上空转
             if (res.status === 401 && path.indexOf('/api/login') !== 0 && currentUser) {
                 forceLogout('登录状态已失效，请重新登录');
             }
@@ -1331,6 +1045,7 @@
         return res.json();
     }
 
+    // 强制下线：清掉会话与实时通道，回到登录页
     function forceLogout(msg) {
         if (ws) { ws.onclose = null; ws.close(); ws = null; }
         authToken = '';
@@ -1346,6 +1061,7 @@
         if (msg) alert(msg);
     }
 
+    // 探测后端，带 2s 超时，避免服务未启时长时间卡住
     async function probeServer() {
         try {
             const ctrl = new AbortController();
@@ -1378,7 +1094,7 @@
     async function loadUsers() {
         if (!currentUser) return [];
         if (serverMode) {
-            userCache = await api('/api/users');
+            userCache = await api('/api/users');   // 排除自己由服务端根据 token 完成
         } else {
             userCache = (safeGet('users') || []).filter(u => u.username !== currentUser.username);
         }
@@ -1388,8 +1104,9 @@
     async function loadChats() {
         if (!currentUser) return [];
         if (serverMode) {
-            return await api('/api/chats');
+            return await api('/api/chats');   // 查谁由 token 决定，客户端传 user 已无意义
         }
+        // 本地降级：扫描 localStorage 里的 msg_ 键拼会话
         const users = safeGet('users') || [];
         const me = currentUser.username;
         const sessions = [];
@@ -1418,6 +1135,8 @@
         return safeGet('msg_' + key) || [];
     }
 
+    // ---- 写：优先 WS，其次 HTTP 兜底，最后本地存储 ----
+    // kind: text | image | video；媒体消息的 content 是站内 URL（本地降级时图片为 base64）
     function msgPreviewLocal(m) {
         if (m.kind === 'image') return '[图片]';
         if (m.kind === 'video') return '[视频]';
@@ -1427,6 +1146,7 @@
     function putMessage(targetUsername, content, kind) {
         kind = kind || 'text';
         if (serverMode && ws && ws.readyState === 1) {
+            // 上屏交给服务端返回的 ack，避免本地插一条、ack 又插一条
             ws.send(JSON.stringify({ type: 'message', to: targetUsername, content: content, kind: kind }));
             return;
         }
@@ -1467,6 +1187,7 @@
         ws.onerror = () => { if (ws) ws.close(); };
     }
 
+    // 断线退避重连：1s/2s/3s…最多 5 次间隔，避免后端挂了前端无限狂重连
     function scheduleReconnect() {
         if (!serverMode || !currentUser) return;
         wsRetry = Math.min(wsRetry + 1, 5);
@@ -1481,6 +1202,7 @@
         if (pkg.type === 'friend_request') { onFriendRequest(pkg.user || { username: pkg.from }); return; }
         if (pkg.type === 'friend_accepted') { onFriendAccepted(pkg.user || { username: pkg.from }); return; }
         if (pkg.type === 'presence_sync') {
+            // 刚连上时后端下发的全量在线名单，之后的 presence 都是增量
             onlineUsers.clear();
             (pkg.users || []).forEach(u => onlineUsers.add(u));
             updateChatStatus();
@@ -1494,9 +1216,9 @@
         }
         if (pkg.type === 'ack') { onMessageArrived(pkg.data, true); return; }
         if (pkg.type === 'message') { onMessageArrived(pkg.data, false); }
-        if (pkg.type === 'notification') { onNotification(pkg.data); }
     }
 
+    // 消息上屏：正在看这个会话就刷新，否则计未读
     async function onMessageArrived(record, isMine) {
         if (!record || !currentUser) return;
         const peer = isMine ? record.to : record.from;
@@ -1504,18 +1226,21 @@
         if (!isMine && viewing) clearUnread(peer);
         if (viewing) {
             await renderMessages();
+            // 我正在看又收到对方新消息：立即上报已读（对方气泡会变 ✓✓）
             if (!isMine) markReadToPeer(peer);
         } else if (!isMine) {
             addUnread(peer);
         }
     }
 
+    // 向服务端上报：我已经看了与 peer 的会话（把 peer 发给我的消息标为已读）
     function markReadToPeer(peer) {
         if (serverMode && ws && ws.readyState === 1 && peer) {
             ws.send(JSON.stringify({ type: 'read', to: peer }));
         }
     }
 
+    // 对方读了我发的消息：若正看该会话则重渲染，把 ✓ 变 ✓✓
     function onPeerRead(by) {
         if (currentChatTarget && currentChatTarget.username === by) renderMessages();
     }
@@ -1537,6 +1262,7 @@
         el.style.display = total > 0 ? 'inline-block' : 'none';
     }
 
+    // 聊天顶栏在线状态（本地模式下没有服务端 presence，显“本地”）
     function updateChatStatus() {
         const el = document.getElementById('chatStatus');
         if (!el) return;
@@ -1551,6 +1277,7 @@
         el.className = 'chat-status ' + (on ? 'on' : 'off');
     }
 
+    // 内联 onclick 里的参数转义：先转 JS 字符串，再转 HTML 属性
     function jsAttr(s) {
         return String(s == null ? '' : s)
             .replace(/\\/g, '\\\\').replace(/'/g, "\\'")
@@ -1561,6 +1288,7 @@
     const AVATAR_EMOJIS = ['😀','😎','🥰','🐱','🐶','🦊','🐼','🐻','🌸','🌟','🎧','⚽','🎮','🍰','🚀','🌈'];
     let regAvatar = '';
 
+    // 头像来源解析：站内上传 URL / data: / http 外链 都当图片；否则按 emoji/文字处理
     function avatarSrc(a) {
         if (typeof a !== 'string' || !a) return null;
         if (a.indexOf('data:image/') === 0) return a;
@@ -1569,6 +1297,7 @@
         return null;
     }
 
+    // 返回头像内部内容：图片 > 表情 > 昵称首字；avatar 是用户可写字段，必须限制格式防注入
     function avatarInner(user) {
         if (!user) return '?';
         const src = avatarSrc(user.avatar);
@@ -1596,6 +1325,8 @@
             return;
         }
         if (serverMode) {
+            // 注册阶段必须“强制匿名”上传（故意不带 Authorization）：避免本地残留旧 token 时
+            // 把图片误关联到上一个登录账号。图片先落盘拿 URL，最终随 /api/register 提交。
             const fd = new FormData();
             fd.append('file', file);
             fetch(API_BASE + '/api/avatar', { method: 'POST', body: fd })
@@ -1607,6 +1338,7 @@
                 .catch(e => { alert('头像上传失败：' + e.message); ev.target.value = ''; });
             return;
         }
+        // 本地降级：仍用 base64 存 localStorage
         const reader = new FileReader();
         reader.onload = function() {
             regAvatar = reader.result;
@@ -1631,7 +1363,7 @@
         row.innerHTML = AVATAR_EMOJIS.map(e => `<span onclick="changeAvatarEmoji('${e}')">${e}</span>`).join('');
     }
     async function changeAvatarEmoji(e) {
-        if (!serverMode) {
+        if (!serverMode) {           // 本地模式：只改内存中的 currentUser
             currentUser.avatar = e; safeSet('currentUser', currentUser); renderProfile(); return;
         }
         try {
@@ -1656,6 +1388,7 @@
             reader.readAsDataURL(file);
             return;
         }
+        // 已登录上传：后端直接落盘并写库，返回 URL
         const fd = new FormData();
         fd.append('file', file);
         api('/api/avatar', 'POST', fd)
@@ -1663,7 +1396,7 @@
             .catch(e => { alert('更换头像失败：' + e.message); ev.target.value = ''; });
     }
 
-    // ===== 兴趣标签选择器 =====
+    // ===== 兴趣标签选择器（注册页与资料编辑弹窗共用一套 DOM 约定：.tag-chip.on 即选中）=====
     const INTEREST_PRESETS = ['旅行', '摄影', '美食', '音乐', '电影', '健身', '游戏', '阅读', '咖啡', '宠物', '篮球', '骑行', '烘焙', '展览'];
     const INTEREST_MAX = 20;
 
@@ -1674,6 +1407,7 @@
         const box = interestBox(scope);
         if (!box) return;
         const sel = (selected || []).filter(Boolean);
+        // 预设之外已存在的自定义标签也一并追到后面，避免回显时丢数据
         const all = INTEREST_PRESETS.concat(sel.filter(t => INTEREST_PRESETS.indexOf(t) < 0));
         box.innerHTML = all.map(t =>
             `<span class="tag-chip${sel.indexOf(t) >= 0 ? ' on' : ''}" onclick="toggleInterest(this)">${escapeHtml(t)}</span>`).join('');
@@ -1694,12 +1428,12 @@
         if (!val) return;
         const chips = Array.from(box.querySelectorAll('.tag-chip'));
         const hit = chips.find(c => c.textContent.trim() === val);
-        if (hit) { hit.classList.add('on'); }
+        if (hit) { hit.classList.add('on'); }        // 已有就置为选中，不插重复项
         else if (readInterests(scope).length >= INTEREST_MAX) { alert('最多选择 ' + INTEREST_MAX + ' 个兴趣标签'); return; }
         else {
             const chip = document.createElement('span');
             chip.className = 'tag-chip on';
-            chip.textContent = val;
+            chip.textContent = val;                   // 用 textContent 插入，不担心注入
             chip.onclick = function() { this.classList.toggle('on'); };
             box.appendChild(chip);
         }
@@ -1781,6 +1515,7 @@
         if (serverMode) {
             try {
                 const data = await api('/api/login', 'POST', { username, password });
+                // 登录接口一次返回“脱敏用户资料 + token”，两者拆开存
                 authToken = data.token || '';
                 delete data.token;
                 delete data.expiresAt;
@@ -1806,7 +1541,7 @@
     function handleLogout() {
         if (!confirm('确定退出登录吗？')) return;
         if (ws) {
-            ws.onclose = null;
+            ws.onclose = null;   // 主动退出不要触发自动重连
             ws.close();
             ws = null;
         }
@@ -1819,8 +1554,6 @@
         closeProfileModal();
         closeProfileEdit();
         closeMediaViewer();
-        closeReportModal();
-        closeBlacklistModal();
         currentUser = null;
         currentChatTarget = null;
         authToken = '';
@@ -1842,14 +1575,13 @@
             await renderUserList();
             await renderChatList();
             renderFriendRequests();
-            if (serverMode) loadNotifications();
         } catch (e) {
             console.error('加载数据失败', e);
         }
         renderProfile();
     }
 
-    // 拉取好友关系与待处理申请
+    // 拉取好友关系与待处理申请（服务端模式下）
     async function loadFriendship() {
         if (!serverMode || !currentUser) return;
         try {
@@ -1866,7 +1598,7 @@
         }
     }
 
-    // 渲染好友申请区
+    // 渲染“好友申请”区（消息页顶部）
     function renderFriendRequests() {
         const box = document.getElementById('friendReqSection');
         if (!box) return;
@@ -1900,7 +1632,7 @@
 
     // 发起好友申请
     async function requestFriend(name) {
-        if (!serverMode) {
+        if (!serverMode) {           // 本地模式无多端，直接放行
             friends.add(name); renderUserList(); return;
         }
         try {
@@ -1921,7 +1653,7 @@
                 if (accept) {
                     friends.add(name);
                     outgoingReq.delete(name);
-                    userCache = await loadUsers();
+                    userCache = await loadUsers();   // 刷新广场缓存，便于直接私信
                 }
                 renderReqBadge(); renderFriendRequests(); renderUserList();
             } catch (e) {
@@ -1979,6 +1711,7 @@
         modalUser = null;
     }
 
+    // 聊天顶栏头像 → 对方主页
     function openChatProfile() {
         if (currentChatTarget) openProfileModal(currentChatTarget.username);
     }
@@ -2008,15 +1741,6 @@
         } else {
             actions = `<button class="btn-friend" onclick="requestFriend('${jsAttr(u.username)}'); closeProfileModal()">加为好友</button>`;
         }
-
-        // 追加举报、拉黑按钮
-        if (!isMe) {
-            actions += `
-                <button class="btn-reject" onclick="event.stopPropagation(); openReportModal('user', '${jsAttr(u.username)}')">举报</button>
-                <button class="btn-reject" onclick="event.stopPropagation(); blockUser('${jsAttr(u.username)}')">拉黑</button>
-            `;
-        }
-
         const meta = [
             u.gender || '性别未填',
             u.age ? u.age + ' 岁' : '年龄未填',
@@ -2033,34 +1757,23 @@
                 <div>${interestTagsHtml(u.interests)}</div>
                 <div class="pm-actions">${actions}</div>
             </div>`;
-
-        // 追加用户动态
-        const body = document.querySelector('#profileModal .pm-body');
-        if (body) {
-            loadUserPosts(u.username).then(posts => {
-                if (!posts.length) return;
-                const section = document.createElement('div');
-                section.className = 'pm-posts-section';
-                section.innerHTML = '<div class="pm-block-title">最新动态</div>' +
-                    posts.slice(0, 3).map(p => `<div class="pm-post-item">${escapeHtml(p.content)}</div>`).join('');
-                body.appendChild(section);
-            });
-        }
     }
 
+    // 没有导航元素引用时按名字切 tab（主页弹窗里用）
     function switchTabByName(tab) {
-        const idx = { square: 0, posts: 1, message: 2, profile: 3 }[tab];
+        const idx = { square: 0, message: 1, profile: 2 }[tab];
         const items = document.querySelectorAll('.nav-item');
         if (idx != null && items[idx]) switchTab(tab, items[idx]);
     }
 
+    // 从聊天页里点自己头像进个人中心：得先退出聊天页，否则聊天页会盖在主应用上面
     function gotoMyProfile() {
         closeProfileModal();
         if (document.getElementById('chatPage').style.display === 'flex') backFromChat();
         switchTabByName('profile');
     }
 
-    // ===== 资料编辑 =====
+    // ===== 资料编辑（头像 / 封面 / 文字字段全部自助）=====
     let editDraft = null;
 
     function openProfileEdit() {
@@ -2108,6 +1821,7 @@
         updateEditAvatarPreview();
     }
 
+    // 编辑弹窗里换头像：已登录，后端传完直接写库，保存时再随 PUT /api/me 同步一次
     function handleEditAvatarPick(ev) {
         const file = ev.target.files[0];
         if (!file || !editDraft) return;
@@ -2138,10 +1852,11 @@
             .catch(e => { alert('上传失败：' + e.message); ev.target.value = ''; });
     }
 
+    // 封面图：走 /api/media 落盘，拿到 URL 后随“保存”写库
     function handleCoverPick(ev) {
         const file = ev.target.files[0];
         if (!file || !editDraft) return;
-        if (file.size > 5 * 1024 * 1024) {
+        if (file.size > MAX_IMAGE_BYTES) {
             alert('封面请选择 5MB 以内的图片');
             ev.target.value = '';
             return;
@@ -2210,27 +1925,15 @@
         document.querySelectorAll('.nav-item').forEach(item => item.classList.remove('active'));
         el.classList.add('active');
         document.getElementById('tabSquare').classList.add('hidden');
-        document.getElementById('tabPosts').classList.add('hidden');
         document.getElementById('tabMessage').classList.add('hidden');
         document.getElementById('tabProfile').classList.add('hidden');
-        
-        const tabMap = {
-            square: 'tabSquare',
-            posts: 'tabPosts',
-            message: 'tabMessage',
-            profile: 'tabProfile'
-        };
-        document.getElementById(tabMap[tab]).classList.remove('hidden');
-
+        document.getElementById('tab' + tab.charAt(0).toUpperCase() + tab.slice(1)).classList.remove('hidden');
         if (tab === 'message') {
             renderFriendRequests();
             renderChatList();
-            loadNotifications();
             clearUnreadAll();
         } else if (tab === 'square') {
             renderUserList();
-        } else if (tab === 'posts') {
-            loadFeed();
         }
     }
 
@@ -2296,7 +1999,7 @@
         document.getElementById('myInterests').innerHTML = interestTagsHtml(currentUser.interests);
     }
 
-    // 获取会话key
+    // 获取会话key（与后端 chat_key 算法一致：两边用户名排序后拼接）
     function getChatKey(u1, u2) {
         return [u1, u2].sort().join('_');
     }
@@ -2305,12 +2008,14 @@
     async function openChat(targetUsername) {
         let target = userCache.find(u => u.username === targetUsername);
         if (!target) {
+            // 会话列表里的用户不在广场缓存里时，补一次拉取
             try { target = (await loadUsers()).find(u => u.username === targetUsername); } catch (e) {}
         }
         if (!target) {
             alert('用户不存在');
             return;
         }
+        // 好友门槛：服务端模式下不是好友不能直接私聊，引导走加好友/同意流程
         if (serverMode && !friends.has(target.username)) {
             if (incomingReq.some(r => r.username === target.username)) {
                 respondFriend(target.username, true);
@@ -2330,7 +2035,7 @@
         clearUnread(targetUsername);
         updateChatStatus();
         await renderMessages();
-        markReadToPeer(targetUsername);
+        markReadToPeer(targetUsername);   // 打开会话即把对方发我的消息标为已读
         document.getElementById('chatInput').focus();
     }
 
@@ -2342,10 +2047,10 @@
         renderChatList();
     }
 
-    // 渲染消息
+    // 渲染消息（在线从服务端拉，本地从 localStorage 拉）
     async function renderMessages() {
         if (!currentUser || !currentChatTarget) return;
-        const target = currentChatTarget.username;
+        const target = currentChatTarget.username;   // 异步回来后再比对，防止用户已切会话
         let messages;
         try {
             messages = await loadMessages(target);
@@ -2362,6 +2067,7 @@
         let html = '';
         let lastTime = 0;
         messages.forEach(m => {
+            // 相邻消息间隔超过 5 分钟时插入时间分隔
             if (m.time - lastTime > 5 * 60 * 1000) {
                 html += `<div class="msg-time">${formatTime(m.time)}</div>`;
                 lastTime = m.time;
@@ -2373,6 +2079,7 @@
             const kind = m.kind || 'text';
             let bubble;
             if (kind === 'image' || kind === 'video') {
+                // 媒体地址只来自后端上传接口或本地 FileReader，但仍统一过 jsAttr 转义
                 const src = mediaSrc(m.content);
                 bubble = kind === 'video'
                     ? `<div class="msg-bubble media"><span class="msg-media">` +
@@ -2401,6 +2108,7 @@
         setTimeout(() => { container.scrollTop = container.scrollHeight; }, 10);
     }
 
+    // 上传文件已被清理或路径失效时给个降级提示，不留白块
     function mediaLoadError(el) {
         const tip = document.createElement('span');
         tip.style.cssText = 'display:inline-block;padding:14px;color:#999;font-size:13px;';
@@ -2408,6 +2116,7 @@
         if (el.parentNode) { el.parentNode.replaceChild(tip, el); }
     }
 
+    // 格式化聊天时间（今天显示时分，昨天/更早带日期）
     function formatTime(ts) {
         const d = new Date(ts);
         const now = new Date();
@@ -2420,6 +2129,7 @@
         return `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
     }
 
+    // 防止消息内容中的 HTML 注入
     function escapeHtml(str) {
         const div = document.createElement('div');
         div.textContent = str == null ? '' : str;
@@ -2433,6 +2143,7 @@
         if (!content || !currentChatTarget) return;
         input.value = '';
         putMessage(currentChatTarget.username, content, 'text');
+        // 在线模式下等服务端 ack 回推再渲染，避免同一条消息插两次
         if (!serverMode) renderMessages();
     }
 
@@ -2440,6 +2151,7 @@
     const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
     const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
 
+    // 媒体地址归一：站内上传路径拼上后端地址，data: 直接用
     function mediaSrc(u) {
         if (typeof u !== 'string' || !u) return '';
         if (u.indexOf('/uploads/') === 0) return API_BASE + u;
@@ -2465,6 +2177,7 @@
             return;
         }
         if (!serverMode) {
+            // 本地降级：图片转 base64 存 localStorage；视频体积必然撞破存储配额，直接提示
             if (kind === 'video') {
                 alert('本地模式不支持发送视频，请启动后端服务后使用');
                 ev.target.value = '';
@@ -2487,7 +2200,7 @@
         api('/api/media', 'POST', fd)
             .then(j => {
                 if (currentChatTarget && currentChatTarget.username === target) {
-                    putMessage(target, j.url, j.kind || kind);
+                    putMessage(target, j.url, j.kind || kind);   // 上屏同样等 ack
                 }
             })
             .catch(e => { alert('上传失败：' + e.message); ev.target.value = ''; });
@@ -2502,11 +2215,11 @@
         document.getElementById('mediaViewer').classList.remove('hidden');
     }
     function closeMediaViewer() {
-        document.getElementById('mediaViewerBody').innerHTML = '';
+        document.getElementById('mediaViewerBody').innerHTML = '';   // 先停掉正在播放的视频
         document.getElementById('mediaViewer').classList.add('hidden');
     }
 
-    // 输入中提示
+    // 输入中提示：仅在线模式，1s 节流，不要每个字符发一帧
     let typingLast = 0;
     function notifyTyping() {
         if (!serverMode || !ws || ws.readyState !== 1 || !currentChatTarget) return;
@@ -2516,6 +2229,7 @@
         ws.send(JSON.stringify({ type: 'typing', to: currentChatTarget.username }));
     }
 
+    // 收到对方 typing：气泡显示“正在输入”，3s 无后续自动收起
     let typingTimer = null;
     function onPeerTyping(fromName) {
         if (!currentChatTarget || currentChatTarget.username !== fromName) return;
@@ -2589,205 +2303,48 @@
         container.innerHTML = html;
     }
 
-    // ==================== 新增：全局变量 ====================
-    let postMediaTemp = '';
-    let reportTarget = { type: 'user', id: '' };
-    let unreadNotifCount = 0;
-
-    // ==================== 新增：动态相关函数 ====================
-    function handlePostMediaPick(ev) {
-        const file = ev.target.files[0];
-        if (!file) return;
-        if (file.size > 5 * 1024 * 1024) {
-            alert('图片过大，请选择 5MB 以内的图片');
-            ev.target.value = '';
-            return;
-        }
-        if (!serverMode) {
-            const reader = new FileReader();
-            reader.onload = function() {
-                postMediaTemp = reader.result;
-                showPostMediaPreview(reader.result);
-            };
-            reader.readAsDataURL(file);
-            return;
-        }
-        const fd = new FormData();
-        fd.append('file', file);
-        api('/api/media', 'POST', fd)
-            .then(j => {
-                postMediaTemp = j.url;
-                showPostMediaPreview(mediaSrc(j.url));
-            })
-            .catch(e => { alert('上传失败：' + e.message); ev.target.value = ''; });
-    }
-
-    function showPostMediaPreview(src) {
-        const box = document.getElementById('postMediaPreview');
-        box.innerHTML = `<img src="${jsAttr(src)}" alt="">`;
-        box.classList.remove('hidden');
-    }
-
-    async function publishPost() {
-        const content = document.getElementById('postContent').value.trim();
-        if (!content) {
-            alert('请输入动态内容');
-            return;
-        }
+    // 页面加载完成后执行
+    window.addEventListener('DOMContentLoaded', async function() {
         try {
-            if (serverMode) {
-                await api('/api/posts', 'POST', { content, media: postMediaTemp });
-            } else {
-                const list = safeGet('posts') || [];
-                list.unshift({
-                    id: Date.now(),
-                    author: currentUser.username,
-                    content,
-                    media: postMediaTemp,
-                    ts: Date.now()
-                });
-                safeSet('posts', list);
-            }
-            document.getElementById('postContent').value = '';
-            postMediaTemp = '';
-            document.getElementById('postMediaPreview').classList.add('hidden');
-            document.getElementById('postMediaInput').value = '';
-            await loadFeed();
-            alert('发布成功');
-        } catch (e) {
-            alert('发布失败：' + e.message);
-        }
-    }
+            initDemoUsers();      // 仅供降级模式使用，后端自己会 seed 演示用户
+            initEmoji();
+            initAvatarPicker();
+            initProfileAvatarPicker();
+            renderInterestRow('reg', []);
+            renderUnreadBadge();
+            await probeServer();
 
-    async function loadFeed() {
-        let posts;
-        if (serverMode) {
-            const res = await api('/api/feed?limit=50');
-            posts = res.list || [];
-        } else {
-            posts = safeGet('posts') || [];
-            const users = safeGet('users') || [];
-            posts = posts.map(p => {
-                const u = users.find(x => x.username === p.author);
-                return { ...p, nickname: u?.nickname || p.author, avatar: u?.avatar || '' };
-            });
-        }
-        renderPostList(posts);
-    }
-
-    function renderPostList(posts) {
-        const container = document.getElementById('postList');
-        if (!posts.length) {
-            container.innerHTML = '<div class="empty-tip">还没有动态，快来发布第一条吧</div>';
-            return;
-        }
-        let html = '';
-        posts.forEach(p => {
-            const authorName = jsAttr(p.author);
-            const mediaHtml = p.media ? `<div class="post-media"><img src="${jsAttr(mediaSrc(p.media))}" alt="" onclick="openMediaViewer('${jsAttr(mediaSrc(p.media))}','image')"></div>` : '';
-            const liked = hasLikedLocal(p.id, 'post');
-            html += `
-            <div class="post-card" data-id="${p.id}">
-                <div class="post-header">
-                    <div class="avatar" onclick="openProfileModal('${authorName}')">${avatarInner({ username: p.author, nickname: p.nickname, avatar: p.avatar })}</div>
-                    <div class="post-author-info">
-                        <div class="post-author-name" onclick="openProfileModal('${authorName}')">${escapeHtml(p.nickname || p.author)}</div>
-                        <div class="post-time">${formatTime(p.ts)}</div>
-                    </div>
-                    <div class="post-more" onclick="openReportModal('post', '${p.id}')">⋯</div>
-                </div>
-                <div class="post-content">${escapeHtml(p.content)}</div>
-                ${mediaHtml}
-                <div class="post-actions">
-                    <div class="post-action-item ${liked ? 'liked' : ''}" onclick="toggleLike('${p.id}', 'post', this)">
-                        ❤️ <span class="like-count">${getLikeCountLocal(p.id, 'post')}</span>
-                    </div>
-                </div>
-            </div>`;
-        });
-        container.innerHTML = html;
-    }
-
-    // ==================== 新增：点赞相关 ====================
-    function hasLikedLocal(target, type) {
-        if (serverMode) return false;
-        const likes = safeGet('likes') || {};
-        const key = `${type}_${target}`;
-        return !!(likes[key] && likes[key][currentUser.username]);
-    }
-
-    function getLikeCountLocal(target, type) {
-        if (serverMode) return 0;
-        const likes = safeGet('likes') || {};
-        const key = `${type}_${target}`;
-        return likes[key] ? Object.keys(likes[key]).length : 0;
-    }
-
-    async function toggleLike(target, targetType, el) {
-        if (serverMode) {
-            try {
-                if (el.classList.contains('liked')) {
-                    await api('/api/likes', 'DELETE', { target, target_type: targetType });
-                    el.classList.remove('liked');
-                } else {
-                    await api('/api/likes', 'POST', { target, target_type: targetType });
-                    el.classList.add('liked');
+            const saved = safeGet('currentUser');
+            if (saved && saved.username) {
+                currentUser = saved;
+                if (serverMode) {
+                    // 本地只有用户对象、没有密码，无法重新登录；
+                    // 拿 token 调 /api/me 刷新一次资料，失效或账号已删则清掉本地会话
+                    try {
+                        currentUser = await api('/api/me');
+                    } catch (e) {
+                        currentUser = null;
+                        authToken = '';
+                        localStorage.removeItem('currentUser');
+                        localStorage.removeItem('token');
+                    }
                 }
-            } catch (e) {
-                alert('操作失败：' + e.message);
+                if (currentUser) {
+                    safeSet('currentUser', currentUser);
+                    await enterApp();
+                }
             }
-            return;
-        }
-        const likes = safeGet('likes') || {};
-        const key = `${targetType}_${target}`;
-        if (!likes[key]) likes[key] = {};
-        if (likes[key][currentUser.username]) {
-            delete likes[key][currentUser.username];
-            el.classList.remove('liked');
-        } else {
-            likes[key][currentUser.username] = Date.now();
-            el.classList.add('liked');
-        }
-        safeSet('likes', likes);
-        el.querySelector('.like-count').textContent = Object.keys(likes[key]).length;
-    }
 
-    // ==================== 新增：通知中心 ====================
-    async function loadNotifications() {
-        let notifs = [];
-        if (serverMode) {
-            const res = await api('/api/notifications');
-            notifs = res.list || [];
-            unreadNotifCount = res.unread_count || 0;
-        } else {
-            notifs = safeGet('notifications') || [];
-            unreadNotifCount = notifs.filter(n => !n.read).length;
+            // 心跳：防止代理/浏览器掉线断开 WebSocket
+            setInterval(() => {
+                if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'ping' }));
+            }, 30000);
+        } catch(e) {
+            console.error('初始化失败', e);
+            alert('页面初始化异常，请刷新重试');
         }
-        renderNotifBadge();
-        renderNotifList(notifs.slice(0, 5));
-    }
+    });
+</script>
 
-    function renderNotifBadge() {
-        const el = document.getElementById('notifBadge');
-        if (!el) return;
-        el.textContent = unreadNotifCount > 99 ? '99+' : unreadNotifCount;
-        el.style.display = unreadNotifCount > 0 ? 'inline-block' : 'none';
-    }
-
-    function renderNotifList(notifs) {
-        const box = document.getElementById('notifSection');
-        if (!box) return;
-        if (!notifs.length) {
-            box.innerHTML = '';
-            return;
-        }
-        let html = '<div class="section-title">通知</div>';
-        notifs.forEach(n => {
-            html += `
-            <div class="notif-item ${n.read ? '' : 'unread'}">
-                <div class="avatar">${n.from_user ? '🔔' : '📢'}</div>
-                <div class="notif-content">
-                    <div class="notif-title">${escapeHtml(n.content || '新通知')}</div>
-                    <div class="notif-time">${formatTime(n.ts)}</div>
-                </div>
-```
+</body>
+</html>

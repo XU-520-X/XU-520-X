@@ -525,6 +525,24 @@
         .post-like { border: none; background: transparent; font-size: 13px; color: #999; cursor: pointer; }
         .post-like.on { color: #f56c6c; }
         .post-report { border: none; background: transparent; font-size: 13px; color: #bbb; cursor: pointer; margin-left: auto; }
+        /* 评论区 */
+        .post-comment-btn { border: none; background: transparent; font-size: 13px; color: #999; cursor: pointer; }
+        .comment-panel { margin-top: 10px; border-top: 1px solid #eee; padding-top: 10px; }
+        .comment-list { display: flex; flex-direction: column; gap: 10px; max-height: 260px; overflow-y: auto; }
+        .comment-item { display: flex; gap: 8px; }
+        .comment-item .avatar { width: 28px; height: 28px; font-size: 13px; flex: none; }
+        .comment-body { flex: 1; background: #fff; border-radius: 10px; padding: 8px 10px; }
+        .comment-nick { font-size: 12px; color: #777; }
+        .comment-text { font-size: 13px; line-height: 1.5; word-break: break-word; white-space: pre-wrap; }
+        .comment-time { font-size: 11px; color: #bbb; margin-top: 2px; }
+        .comment-delete { font-size: 11px; color: #ccc; cursor: pointer; margin-left: 6px; }
+        .comment-input-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+        .comment-input-row input[type=text] { flex: 1; border: 1px solid #e0e0e0; border-radius: 18px; padding: 8px 12px; font-size: 13px; outline: none; background: #fff; }
+        .comment-emoji-btn { border: none; background: #fff; border: 1px solid #e0e0e0; border-radius: 18px; width: 34px; height: 34px; cursor: pointer; font-size: 16px; flex: none; }
+        .comment-send { border: none; background: #667eea; color: #fff; border-radius: 18px; padding: 8px 14px; font-size: 13px; cursor: pointer; flex: none; }
+        .emoji-picker { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; background: #fff; border: 1px solid #eee; border-radius: 10px; padding: 8px; }
+        .emoji-picker span { font-size: 20px; cursor: pointer; padding: 2px 5px; border-radius: 6px; }
+        .emoji-picker span:hover { background: #f0f0f0; }
         /* 通知 */
         .notif-entry { background: #f8f9fc; cursor: pointer; }
         .notif-list { max-height: 60vh; overflow-y: auto; padding: 0 16px 16px; }
@@ -1108,6 +1126,9 @@
     let notifUnread = 0;             // 通知未读数
     let postMedia = { url: '', kind: 'text' };   // 待发布动态附带的媒体
     let reportCtx = { targetType: 'post', target: '' };   // 举报弹窗上下文
+    const commentsByPost = {};        // postId -> 评论数组
+    const openPanels = new Set();     // 展开评论区的动态 id
+    const EMOJI_SET = ['😀','😂','🤣','😍','🥰','😎','😢','😭','😱','🤔','👍','👎','❤️','🎉','🔥','🙏','👏','🍀','🐟'];
 
     async function api(path, method, body) {
         const opt = { method: method || 'GET', headers: {} };
@@ -1293,6 +1314,7 @@
         if (pkg.type === 'friend_request') { onFriendRequest(pkg.user || { username: pkg.from }); return; }
         if (pkg.type === 'friend_accepted') { onFriendAccepted(pkg.user || { username: pkg.from }); return; }
         if (pkg.type === 'notification') { onNotification(pkg.data); return; }
+        if (pkg.type === 'comment') { onIncomingComment(pkg); return; }
         if (pkg.type === 'presence_sync') {
             // 刚连上时后端下发的全量在线名单，之后的 presence 都是增量
             onlineUsers.clear();
@@ -2143,11 +2165,23 @@
                 ${mediaHtml}
                 <div class="post-actions">
                     <button class="post-like ${p.liked ? 'on' : ''}" onclick="toggleLike(${p.id})">♥ ${p.likes || 0}</button>
+                    <button class="post-comment-btn" onclick="toggleComments(${p.id})">💬 ${p.comments || 0}</button>
                     ${mine ? '' : `<button class="post-report" onclick="openReport('post','${jsAttr(String(p.id))}')">举报</button>`}
                 </div>
+                ${openPanels.has(p.id) ? `
+                <div class="comment-panel" id="panel-${p.id}">
+                    <div class="comment-list" id="clist-${p.id}"></div>
+                    <div class="comment-input-row">
+                        <button class="comment-emoji-btn" onclick="toggleEmojiPicker(${p.id})" title="表情">😊</button>
+                        <input type="text" id="cinput-${p.id}" maxlength="255" placeholder="说点什么..." onkeydown="if(event.key==='Enter')postComment(${p.id})">
+                        <button class="comment-send" onclick="postComment(${p.id})">发送</button>
+                    </div>
+                    <div class="emoji-picker" id="picker-${p.id}" style="display:none"></div>
+                </div>` : ''}
             </div>`;
         });
         box.innerHTML = html;
+        openPanels.forEach(id => renderComments(id));
     }
 
     function resetPostMedia() {
@@ -2222,6 +2256,112 @@
             posts = posts.filter(x => x.id !== postId);
             renderPosts();
         } catch (e) { alert('删除失败：' + e.message); }
+    }
+
+    // ---- 评论 ----
+    function toggleComments(postId) {
+        if (openPanels.has(postId)) {
+            openPanels.delete(postId);
+        } else {
+            openPanels.add(postId);
+            loadComments(postId);
+        }
+        renderPosts();
+    }
+
+    async function loadComments(postId) {
+        if (!serverMode) return;
+        try {
+            const list = await api(`/api/posts/${postId}/comments`);
+            commentsByPost[postId] = list || [];
+            renderComments(postId);
+        } catch (e) { console.error('评论加载失败', e); }
+    }
+
+    function renderComments(postId) {
+        const listEl = document.getElementById('clist-' + postId);
+        if (!listEl) return;
+        const list = commentsByPost[postId] || [];
+        if (!list.length) {
+            listEl.innerHTML = '<div class="empty-tip" style="font-size:12px;">还没有评论，来抢沙发~</div>';
+            return;
+        }
+        let html = '';
+        list.forEach(c => {
+            const a = c.author && c.author.username ? c.author : { username: c.author };
+            const mine = currentUser && a.username === currentUser.username;
+            const body = (c.emoji && !c.content)
+                ? `<div style="font-size:22px;line-height:1.2;">${escapeHtml(c.emoji)}</div>`
+                : `<div class="comment-text">${escapeHtml(c.content)}</div>`;
+            html += `
+        <div class="comment-item">
+            <div class="avatar">${avatarInner(a)}</div>
+            <div class="comment-body">
+                <div class="comment-nick">${escapeHtml(a.nickname || a.username)}</div>
+                ${body}
+                <div class="comment-time">${formatTime(c.time)}${mine ? `<span class="comment-delete" onclick="deleteComment(${c.id}, ${postId})">删除</span>` : ''}</div>
+            </div>
+        </div>`;
+        });
+        listEl.innerHTML = html;
+    }
+
+    function toggleEmojiPicker(postId) {
+        const picker = document.getElementById('picker-' + postId);
+        if (!picker) return;
+        if (picker.style.display === 'none') {
+            picker.innerHTML = EMOJI_SET.map(e => `<span onclick="pickEmoji(${postId}, '${e}')">${e}</span>`).join('');
+            picker.style.display = 'flex';
+        } else {
+            picker.style.display = 'none';
+        }
+    }
+
+    function pickEmoji(postId, emoji) {
+        const input = document.getElementById('cinput-' + postId);
+        if (input) { input.value += emoji; input.focus(); }
+        const picker = document.getElementById('picker-' + postId);
+        if (picker) picker.style.display = 'none';
+    }
+
+    async function postComment(postId) {
+        if (!serverMode) { alert('本地模式不支持评论'); return; }
+        const input = document.getElementById('cinput-' + postId);
+        const content = (input ? input.value : '').trim();
+        if (!content) { alert('先写点内容或选个表情'); return; }
+        try {
+            const j = await api(`/api/posts/${postId}/comments`, 'POST', { content: content, emoji: '' });
+            if (j.comment) {
+                if (!commentsByPost[postId]) commentsByPost[postId] = [];
+                commentsByPost[postId].push(j.comment);
+                const p = posts.find(x => x.id === postId);
+                if (p) p.comments = (p.comments || 0) + 1;
+                renderComments(postId);
+                if (input) input.value = '';
+                renderPosts();
+            }
+        } catch (e) { alert('评论失败：' + e.message); }
+    }
+
+    async function deleteComment(commentId, postId) {
+        if (!confirm('确定删除这条评论吗？')) return;
+        try {
+            await api(`/api/comments/${commentId}`, 'DELETE');
+            await loadComments(postId);
+            const p = posts.find(x => x.id === postId);
+            if (p) p.comments = Math.max(0, (p.comments || 1) - 1);
+            renderPosts();
+        } catch (e) { alert('删除失败：' + e.message); }
+    }
+
+    // 收到他人评论：面板展开则刷新，否则计数 +1
+    function onIncomingComment(pkg) {
+        const pid = pkg.post_id;
+        const p = posts.find(x => x.id === pid);
+        if (!p) return;
+        if (openPanels.has(pid)) { loadComments(pid); return; }
+        p.comments = (p.comments || 0) + 1;
+        renderPosts();
     }
 
     // ---- 举报 ----

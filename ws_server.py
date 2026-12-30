@@ -27,6 +27,7 @@ TOKEN_TTL = int(os.getenv("TOKEN_TTL", str(7 * 24 * 3600)))
 # 输入限制常量
 MAX_MSG_LEN = 2000
 POST_MAX_LEN = 500
+COMMENT_MAX_LEN = 255
 REPORT_REASON_MAX = 64
 REPORT_DETAIL_MAX = 255
 USERNAME_MIN_LEN = 1
@@ -138,6 +139,14 @@ DDL_SQLITE = [
         post_id INTEGER,
         read_at INTEGER,
         ts INTEGER NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS comments(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        post_id INTEGER NOT NULL,
+        author TEXT NOT NULL,
+        content TEXT NOT NULL,
+        emoji TEXT,
+        reply_to TEXT,
+        ts INTEGER NOT NULL)""",
 ]
 
 DDL_MYSQL = [
@@ -207,6 +216,14 @@ DDL_MYSQL = [
         content VARCHAR(255),
         post_id INT,
         read_at BIGINT,
+        ts BIGINT NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS comments(
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        post_id INT NOT NULL,
+        author VARCHAR(64) NOT NULL,
+        content VARCHAR(255) NOT NULL,
+        emoji VARCHAR(32),
+        reply_to VARCHAR(64),
         ts BIGINT NOT NULL)""",
 ]
 
@@ -550,6 +567,12 @@ class PostIn(BaseModel):
     content: str = ""
     media: str = ""
     kind: str = "text"
+
+
+class CommentIn(BaseModel):
+    content: str = ""
+    emoji: str = ""
+    reply_to: str = ""
 
 
 class ReportIn(BaseModel):
@@ -1130,6 +1153,7 @@ def _post_row(row: dict, me: str) -> dict:
     author = public_user(author_rows[0]) if author_rows else {"username": row["author"]}
     likes = db.query("SELECT COUNT(*) AS c FROM likes WHERE target_id=?", (row["id"],))
     liked = bool(db.query("SELECT 1 AS x FROM likes WHERE target_id=? AND username=?", (row["id"], me)))
+    comments = db.query("SELECT COUNT(*) AS c FROM comments WHERE post_id=?", (row["id"],))
     return {
         "id": row["id"],
         "author": author,
@@ -1139,6 +1163,7 @@ def _post_row(row: dict, me: str) -> dict:
         "time": int(row["ts"]),
         "likes": int(likes[0]["c"]) if likes else 0,
         "liked": liked,
+        "comments": int(comments[0]["c"]) if comments else 0,
         "isMine": row["author"] == me,
     }
 
@@ -1199,6 +1224,7 @@ def delete_post(post_id: int, me: str = Depends(require_auth)):
     if post.get("media"):
         _delete_managed_file(post["media"])
     db.execute("DELETE FROM likes WHERE target_id=?", (post_id,))
+    db.execute("DELETE FROM comments WHERE post_id=?", (post_id,))
     db.execute("DELETE FROM posts WHERE id=?", (post_id,))
     return {"ok": True, "message": "动态已删除"}
 
@@ -1223,6 +1249,74 @@ async def toggle_like(post_id: int, me: str = Depends(require_auth)):
             await notify_user(me, post["author"], "like", f"{nick} 赞了你的动态", post_id)
     likes = db.query("SELECT COUNT(*) AS c FROM likes WHERE target_id=?", (post_id,))
     return {"ok": True, "liked": liked, "likes": int(likes[0]["c"]) if likes else 0}
+
+
+def _comment_row(row: dict) -> dict:
+    author_rows = db.query(
+        "SELECT username, nickname, gender, bio, avatar, age, interests, cover FROM users WHERE username=?",
+        (row["author"],))
+    author = public_user(author_rows[0]) if author_rows else {"username": row["author"]}
+    return {
+        "id": row["id"],
+        "post_id": row["post_id"],
+        "author": author,
+        "content": row["content"],
+        "emoji": row.get("emoji") or "",
+        "reply_to": row.get("reply_to") or "",
+        "time": int(row["ts"]),
+    }
+
+
+@app.get("/api/posts/{post_id}/comments")
+def list_comments(post_id: int, me: str = Depends(require_auth)):
+    if not _get_post(post_id):
+        raise HTTPException(404, "动态不存在或已删除")
+    rows = db.query("SELECT * FROM comments WHERE post_id=? ORDER BY ts ASC LIMIT 200", (post_id,))
+    return [_comment_row(r) for r in rows]
+
+
+@app.post("/api/posts/{post_id}/comments")
+async def create_comment(post_id: int, body: CommentIn, me: str = Depends(require_auth)):
+    rows = _get_post(post_id)
+    if not rows:
+        raise HTTPException(404, "动态不存在或已删除")
+    post = rows[0]
+    content = body.content.strip()
+    emoji = (body.emoji or "").strip()
+    reply_to = (body.reply_to or "").strip()
+    if not content and not emoji:
+        raise HTTPException(400, "评论内容不能为空")
+    if len(content) > COMMENT_MAX_LEN:
+        raise HTTPException(400, f"评论过长：最多 {COMMENT_MAX_LEN} 字")
+    if len(emoji) > 32:
+        emoji = ""
+    if reply_to and not user_exists(reply_to):
+        reply_to = ""
+    ts = int(time.time() * 1000)
+    cur = db.execute(
+        "INSERT INTO comments(post_id, author, content, emoji, reply_to, ts) VALUES(?,?,?,?,?,?)",
+        (post_id, me, content, emoji, reply_to, ts))
+    cid = getattr(cur, "lastrowid", None)
+    crow = db.query("SELECT * FROM comments WHERE id=?", (cid,))
+    out = _comment_row(crow[0]) if crow else None
+    if post["author"] != me:
+        me_rows = db.query("SELECT nickname FROM users WHERE username=?", (me,))
+        nick = me_rows[0]["nickname"] if me_rows else me
+        await notify_user(me, post["author"], "comment", f"{nick} 评论了你的动态", post_id)
+    await push(post["author"], {"type": "comment", "post_id": post_id, "comment": out})
+    return {"ok": True, "comment": out}
+
+
+@app.delete("/api/comments/{comment_id}")
+def delete_comment(comment_id: int, me: str = Depends(require_auth)):
+    rows = db.query("SELECT * FROM comments WHERE id=?", (comment_id,))
+    if not rows:
+        raise HTTPException(404, "评论不存在或已删除")
+    c = rows[0]
+    if c["author"] != me:
+        raise HTTPException(403, "只能删除自己的评论")
+    db.execute("DELETE FROM comments WHERE id=?", (comment_id,))
+    return {"ok": True}
 
 
 @app.post("/api/reports")

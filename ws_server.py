@@ -841,25 +841,48 @@ async def send_friend_request(body: FriendReqIn, me: str = Depends(require_auth)
 @app.post("/api/friends/respond")
 async def respond_friend_request(body: FriendRespondIn, me: str = Depends(require_auth)):
     requester = body.target.strip()
+    if not requester or requester == me:
+        raise HTTPException(400, "无效的好友申请")
+    if not user_exists(requester):
+        raise HTTPException(404, "对方用户不存在")
+
+    # 已是好友：幂等返回成功，避免重复点击或多端残留导致 404
+    if are_friends(me, requester):
+        other_rows = db.query(
+            "SELECT username, nickname, gender, bio, avatar, age, interests, cover FROM users WHERE username=?",
+            (requester,))
+        return {"ok": True, "accepted": True, "already": True,
+                "friend": public_user(other_rows[0]) if other_rows else {"username": requester}}
+
+    # 兼容两个方向的待处理申请（对方发我 / 我发对方）
     row = db.query(
-        "SELECT id FROM friend_requests WHERE from_user=? AND to_user=? AND status='pending'",
-        (requester, me))
+        "SELECT id, from_user, to_user FROM friend_requests "
+        "WHERE ((from_user=? AND to_user=?) OR (from_user=? AND to_user=?)) AND status='pending'",
+        (requester, me, me, requester))
     if not row:
-        raise HTTPException(404, "没有待处理的好友申请")
+        raise HTTPException(404, "没有待处理的好友申请（可能已被处理或已过期）")
+
+    r = row[0]
+    other = r["from_user"] if r["to_user"] == me else r["to_user"]
+    accept = bool(body.accept)
     db.execute("UPDATE friend_requests SET status=? WHERE id=?",
-               ("accepted" if body.accept else "rejected", row[0]["id"]))
-    if not body.accept:
+               ("accepted" if accept else "rejected", r["id"]))
+    # 清掉双方之间另一个方向的残留待处理申请
+    drop_pending_requests(me, other)
+
+    if not accept:
         return {"ok": True, "accepted": False, "message": "已拒绝该好友申请"}
-    add_friendship(requester, me)
+
+    add_friendship(me, other)
     me_rows = db.query(
         "SELECT username, nickname, gender, bio, avatar, age, interests, cover FROM users WHERE username=?", (me,))
-    await push(requester, {"type": "friend_accepted", "from": me,
-                           "user": public_user(me_rows[0]) if me_rows else {"username": me}})
-    await notify_user(me, requester, "friend", f"{me} 同意了你的好友申请")
-    other = db.query(
+    await push(other, {"type": "friend_accepted", "from": me,
+                       "user": public_user(me_rows[0]) if me_rows else {"username": me}})
+    await notify_user(me, other, "friend", f"{me} 同意了你的好友申请")
+    other_rows = db.query(
         "SELECT username, nickname, gender, bio, avatar, age, interests, cover FROM users WHERE username=?",
-        (requester,))
-    return {"ok": True, "accepted": True, "friend": public_user(other[0]) if other else {"username": requester}}
+        (other,))
+    return {"ok": True, "accepted": True, "friend": public_user(other_rows[0]) if other_rows else {"username": other}}
 
 
 # ==================== 删除好友 / 黑名单 / 备注 ====================

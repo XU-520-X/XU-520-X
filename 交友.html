@@ -1738,24 +1738,34 @@
         }
     }
 
+    const responding = new Set();   // 正在处理中的申请，防止重复点击
     // 处理收到的好友申请
     async function respondFriend(name, accept) {
-        if (serverMode) {
-            try {
-                await api('/api/friends/respond', 'POST', { target: name, accept: accept });
-                incomingReq = incomingReq.filter(x => x.username !== name);
-                if (accept) {
-                    friends.add(name);
-                    outgoingReq.delete(name);
-                    userCache = await loadUsers();   // 刷新广场缓存，便于直接私信
-                }
-                renderReqBadge(); renderFriendRequests(); renderUserList();
-            } catch (e) {
-                alert('处理好友申请失败：' + e.message);
-            }
-        } else {
+        if (!serverMode) {
             incomingReq = incomingReq.filter(x => x.username !== name);
             renderFriendRequests();
+            return;
+        }
+        if (responding.has(name)) return;
+        responding.add(name);
+        try {
+            await api('/api/friends/respond', 'POST', { target: name, accept: accept });
+            incomingReq = incomingReq.filter(x => x.username !== name);
+            if (accept) {
+                friends.add(name);
+                outgoingReq.delete(name);
+                userCache = await loadUsers();   // 刷新广场缓存，便于直接私信
+            }
+            renderReqBadge(); renderFriendRequests(); renderUserList();
+        } catch (e) {
+            // 申请已失效/被处理：从后端重新拉取，清掉残留卡片，避免一直卡在报错
+            await loadFriendship().catch(() => {});
+            try { userCache = await loadUsers(); } catch (_) {}
+            renderReqBadge(); renderFriendRequests(); renderUserList();
+            const stale = /没有待处理|不存在|已失效|已被处理/.test(e.message);
+            alert(stale ? '该好友申请已失效，已为你刷新' : '处理好友申请失败：' + e.message);
+        } finally {
+            responding.delete(name);
         }
     }
 

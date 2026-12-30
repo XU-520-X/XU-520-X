@@ -15,6 +15,9 @@ media/
 .idea/
 .vscode/
 
+# Python 虚拟环境
+.venv/
+
 # Python缓存
 __pycache__/
 *.pyc
